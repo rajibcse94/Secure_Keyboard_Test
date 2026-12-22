@@ -1,17 +1,23 @@
 package com.example.securekeypad
 
+import android.media.AudioManager
 import android.os.Build
+import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import com.example.securekeypad.bank.DemoBank
 import com.example.securekeypad.ui.MainActivity
+import com.example.securekeypad.ui.Page
 import com.example.securekeypad.ui.SecureKeypadView
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,6 +48,7 @@ class MainActivityTest {
         FakeKeyStore.install()
         FakeBiometricPrompt.fingerMatches = true
         FakeBiometricPrompt.timesShown = 0
+        FakeBiometricPrompt.waits = false
         FakeBiometricManager.fingerprintAdded = true
     }
 
@@ -55,15 +62,15 @@ class MainActivityTest {
 
     private fun keypad() = views().filterIsInstance<SecureKeypadView>().single()
 
-    private fun touch(flags: Int): Boolean {
+    private fun touch(flags: Int, deviceId: Int = 3, on: View = keypad()): Boolean {
         val time = SystemClock.uptimeMillis()
         val event = MotionEvent.obtain(
             time, time, MotionEvent.ACTION_DOWN, 1,
             arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
             arrayOf(MotionEvent.PointerCoords().apply { x = 5f; y = 5f }),
-            0, 0, 1f, 1f, 0, 0, 0, flags,
+            0, 0, 1f, 1f, deviceId, 0, 0, flags,
         )
-        return keypad().onFilterTouchEventForSecurity(event)
+        return on.onFilterTouchEventForSecurity(event)
     }
 
     @Test fun screenCaptureIsBlocked() =
@@ -110,6 +117,101 @@ class MainActivityTest {
         tap("Log in without a password")
         tap("Set up and log in")
         assertNotNull(find("Hello, demo customer"))
+    }
+
+    private fun setCallMode(mode: Int) {
+        activity.getSystemService(AudioManager::class.java).mode = mode
+    }
+
+    private fun page() = views().filterIsInstance<Page>().single()
+
+    @Test fun tapsMadeBySoftwareAreIgnoredUnlessAScreenReaderIsOn() {
+        assertTrue(touch(0, on = page()))
+        for (softwareDevice in -2..0) assertFalse(touch(0, softwareDevice, page()))
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        assertTrue(touch(0, -2, page()))
+    }
+
+    @Test fun leavingTheAppLogsOut() {
+        logInWithPhone()
+        controller.pause().stop().restart().start().resume()
+        assertNotNull(find("You were logged out because you left the app."))
+    }
+
+    @Test fun anUnusedAppLogsOut() {
+        logInWithPhone()
+        val limit = Duration.ofMillis(MainActivity.IDLE_LIMIT_MS.toLong())
+        shadowOf(Looper.getMainLooper()).idleFor(limit.minusSeconds(1))
+        activity.onUserInteraction()
+        shadowOf(Looper.getMainLooper()).idleFor(limit.minusSeconds(1))
+        assertNotNull(find("Hello, demo customer"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertNotNull(find("You were logged out because the app was not used for a while."))
+    }
+
+    @Test fun paymentWaitsUntilTheCallEnds() {
+        logInWithPhone()
+        setCallMode(AudioManager.MODE_IN_COMMUNICATION)
+        tap("Send a fake payment")
+        tap("Continue without typing a PIN")
+        assertNotNull(find("Paused to protect you"))
+        tap("Check again")
+        assertNotNull(find("Paused to protect you"))
+        setCallMode(AudioManager.MODE_NORMAL)
+        tap("Check again")
+        assertNotNull(find("Send a fake payment"))
+    }
+
+    @Test fun fingerprintIsNotUsedIfACallStartedWhileThePinWasTyped() {
+        logInWithPhone()
+        tap("Send a fake payment")
+        tap("Continue with PIN")
+        typePin(DemoBank.DEMO_PIN)
+        setCallMode(AudioManager.MODE_IN_CALL)
+        tap("OK")
+        assertNotNull(find("Paused to protect you"))
+    }
+
+    @Test fun usbDebuggingStopsTheKeypad() {
+        Settings.Global.putInt(activity.contentResolver, Settings.Global.ADB_ENABLED, 1)
+        tap("Log in with the demo password")
+        assertNotNull(find("Paused to protect you"))
+    }
+
+    @Test fun leavingWhileTheFingerprintPromptIsOpenDropsThePayment() {
+        logInWithPhone()
+        FakeBiometricPrompt.waits = true
+        tap("Send a fake payment")
+        tap("Continue without typing a PIN")
+        assertNotNull(find("Approve this payment"))
+        controller.pause().stop().restart().start().resume()
+        assertNotNull(find("Secure Keypad Demo"))
+        assertNull(find("Payment not approved"))
+    }
+
+    @Test fun largePaymentIsHeldAndCanBeCancelled() {
+        logInWithPhone()
+        tap("Send a fake payment")
+        views().filterIsInstance<EditText>().single().setText("4000")
+        tap("Continue without typing a PIN")
+        assertNotNull(find("Payment held for 24 hours"))
+        tap("Done")
+        assertNotNull(find("$8,500.00"))
+        tap("Held payments (1)")
+        tap("Cancel this payment")
+        assertNotNull(find("$12,500.00"))
+        tap("Security alerts")
+        assertNotNull(find("•  Held payment cancelled: Demo Electricity"))
+    }
+
+    @Test fun freezingNeedsNoLoginAndLeavesNoWayIn() {
+        tap("Freeze my account")
+        tap("Freeze now")
+        assertNotNull(find("Account frozen"))
+        assertNull(find("Log in without a password"))
+        assertNull(find("Log in with the demo password"))
+        tap("Start the demo again")
+        assertNotNull(find("Log in without a password"))
     }
 
     private fun typePin(pin: String) = pin.forEach { tap(it.toString()) }

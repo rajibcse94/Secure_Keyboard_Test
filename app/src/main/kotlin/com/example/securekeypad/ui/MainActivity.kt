@@ -3,25 +3,31 @@ package com.example.securekeypad.ui
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
 import android.widget.EditText
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import com.example.securekeypad.bank.AttackSimulator
 import com.example.securekeypad.bank.Decision
 import com.example.securekeypad.bank.DemoBank
+import com.example.securekeypad.bank.HeldPayment
 import com.example.securekeypad.bank.Payment
 import com.example.securekeypad.bank.PaymentRequest
 import com.example.securekeypad.security.DeviceKey
@@ -30,6 +36,8 @@ import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.security.PublicKey
 import java.security.Signature
+import java.text.DateFormat
+import java.util.Date
 
 /** Login, home, payment, PIN, approval and result. All data is fake. */
 class MainActivity : Activity() {
@@ -42,6 +50,11 @@ class MainActivity : Activity() {
     /** Set while a secret is being typed. Leaving the app or a new risk runs it. */
     private var closeKeypad: (() -> Unit)? = null
     private var approval: CancellationSignal? = null
+
+    /** What must not be happening while the current screen takes a secret or an approval. */
+    private var currentRisks: () -> List<String> = guard::risks
+    private var loggedIn = false
+    private val idleTimer = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,48 +72,103 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         guard.startWatching()
+        if (loggedIn) showWelcome("You were logged out because you left the app.")
+        restartIdleTimer()
     }
 
     override fun onStop() {
         guard.stopWatching()
-        approval?.cancel()
+        idleTimer.removeCallbacksAndMessages(null)
+        dropApproval()
         closeKeypad?.invoke()
         super.onStop()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        restartIdleTimer()
+    }
+
+    /** Logs out a phone that was put down. People who asked Android for more time get it. */
+    private fun restartIdleTimer() {
+        idleTimer.removeCallbacksAndMessages(null)
+        val wait = getSystemService(AccessibilityManager::class.java)
+            .getRecommendedTimeoutMillis(IDLE_LIMIT_MS, AccessibilityManager.FLAG_CONTENT_CONTROLS)
+        idleTimer.postDelayed({
+            if (loggedIn || closeKeypad != null || approval != null) {
+                dropApproval()
+                closeKeypad?.invoke()
+                showWelcome("You were logged out because the app was not used for a while.")
+            }
+        }, wait.toLong())
+    }
+
     private fun onRiskChanged() {
-        if (guard.risks().isEmpty()) return
-        approval?.cancel()
-        closeKeypad?.let { close ->
-            close()
-            showPaused(::showWelcome)
+        if (closeKeypad == null && approval == null) return
+        val risks = currentRisks
+        if (risks().isEmpty()) return
+        dropApproval()
+        closeKeypad?.invoke()
+        showPaused(if (loggedIn) ::showHome else ::showWelcome, risks)
+    }
+
+    /** Cancels a fingerprint request and ignores any answer that still arrives. */
+    private fun dropApproval() {
+        val current = approval
+        approval = null
+        current?.cancel()
+    }
+
+    private fun refuseTouch(event: MotionEvent): Boolean {
+        if (!guard.isRemoteTouch(event)) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            Toast.makeText(this, "Ignored a tap that did not come from the screen.", Toast.LENGTH_SHORT).show()
         }
+        return true
     }
 
     private fun show(back: () -> Unit, build: Page.() -> Unit) {
         closeKeypad = null
         goBack = back
-        setContentView(Page(this).apply(build))
+        currentRisks = guard::risks
+        val page = Page(this)
+        page.refuseTouch = ::refuseTouch
+        page.hideFromSpyingApps()
+        setContentView(page.apply(build))
     }
 
     // Login
 
-    private fun showWelcome(): Unit = show(back = ::finish) {
+    private fun showWelcome() = showWelcome(notice = null)
+
+    private fun showWelcome(notice: String?): Unit = show(back = ::finish) {
+        loggedIn = false
         title("Secure Keypad Demo")
+        notice?.let { body(it, Palette.TEXT) }
         body("A pretend bank app. No real money, no real account and no internet connection.")
         panel("Demo password", DemoBank.DEMO_PASSWORD)
         panel("Demo payment PIN", DemoBank.DEMO_PIN)
         body("Use only these. Never type a real password or PIN into a demo.", Palette.DANGER)
-        button("Log in without a password") { ifSafe(::showWelcome) { showPhoneLogin() } }
-        if (bank.passwordLoginIsOff) {
-            body("Password login is off. The bank now refuses even the correct password.")
+        if (bank.isFrozen) {
+            panel("Account frozen", "Nobody can log in or pay, not even you.", Palette.DANGER)
+            body("A real bank would check who you are before it unfreezes the account.")
+        } else {
+            button("Log in without a password") { ifSafe(::showWelcome) { showPhoneLogin() } }
+            if (bank.passwordLoginIsOff) {
+                body("Password login is off. The bank now refuses even the correct password.")
+            } else if (bank.passwordIsLocked) {
+                body("Password login is locked after too many wrong tries.", Palette.DANGER)
+            } else {
+                button("Log in with the demo password", primary = false) {
+                    ifSafe(::showWelcome) { showPasswordLogin() }
+                }
+            }
+            button("Freeze my account", primary = false) { showFreeze(back = ::showWelcome) }
+        }
+        if (bank.isFrozen || bank.passwordLoginIsOff || bank.passwordIsLocked) {
             button("Start the demo again", primary = false) {
                 bank = DemoBank()
                 showWelcome()
-            }
-        } else {
-            button("Log in with the demo password", primary = false) {
-                ifSafe(::showWelcome) { showPasswordLogin() }
             }
         }
         button("Compare with an ordinary PIN screen", primary = false) {
@@ -118,7 +186,11 @@ class MainActivity : Activity() {
             back = ::showWelcome,
             newNonce = bank::startLogin,
         ) { sealedPassword ->
-            if (bank.login(sealedPassword)) showHome() else showPasswordLogin("Wrong password. Try again.")
+            when {
+                bank.login(sealedPassword) -> showHome()
+                bank.passwordIsLocked -> showWelcome()
+                else -> showPasswordLogin("Wrong password. Try again.")
+            }
         }
     }
 
@@ -164,11 +236,59 @@ class MainActivity : Activity() {
     // Home and payment details
 
     private fun showHome(): Unit = show(back = ::showWelcome) {
+        loggedIn = true
         title("Hello, demo customer")
-        panel("Fake balance", formatMoney(12_500_00))
+        panel("Fake balance", formatMoney(bank.balanceCents))
+        val held = bank.heldPayments
+        if (held.isNotEmpty()) {
+            button("Held payments (${held.size})") { showHeldPayments() }
+        }
         button("Send a fake payment") { showPaymentForm() }
         button("See what a hacker with your PIN can do", primary = false) { showAttacks() }
         button("Protection on this phone", primary = false) { showProtection() }
+        button("Security alerts", primary = false) { showAlerts() }
+        button("Freeze my account", primary = false) { showFreeze(back = ::showHome) }
+    }
+
+    private fun showHeldPayments(): Unit = show(back = ::showHome) {
+        title("Held payments")
+        body("The bank has not sent these yet. If you did not make one, cancel it and freeze your account.")
+        bank.heldPayments.forEach { held ->
+            panel("${formatMoney(held.payment.amountCents)} to ${held.payment.recipient}", explain(held))
+            button("Cancel this payment", primary = false) {
+                bank.cancelHeld(held.id)
+                if (bank.heldPayments.isEmpty()) showHome() else showHeldPayments()
+            }
+        }
+        button("Back to home", primary = false) { showHome() }
+    }
+
+    private fun explain(held: HeldPayment) =
+        "Will be sent ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(held.releaseAt))}.\n" +
+            held.reasons.joinToString("\n")
+
+    private fun showAlerts(): Unit = show(back = ::showHome) {
+        title("Security alerts")
+        body("A real bank would also send these to your email or another phone, where a hacker cannot hide them.")
+        val alerts = bank.alerts
+        if (alerts.isEmpty()) body("Nothing yet.", Palette.TEXT)
+        alerts.forEach { body("•  $it", Palette.TEXT) }
+        button("Back to home", primary = false) { showHome() }
+    }
+
+    private fun showFreeze(back: () -> Unit): Unit = show(back) {
+        title("Freeze your account?")
+        body(
+            "Use this if your phone is stolen or someone else is controlling it. All logins and payments stop, " +
+                "and held payments are cancelled.",
+            Palette.TEXT,
+        )
+        body("A real bank would offer this on another phone, on its website and by telephone too.")
+        button("Freeze now") {
+            bank.freeze()
+            showWelcome()
+        }
+        button("Go back", primary = false) { back() }
     }
 
     private fun showPaymentForm(): Unit = show(back = ::showHome) {
@@ -190,6 +310,11 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText("250.00")
         })
+        body(
+            "Up to ${formatMoney(DemoBank.INSTANT_LIMIT_CENTS)} a day goes at once to new recipients or without a PIN. " +
+                "Anything above that is held for 24 hours, so you can cancel it. The daily limit is " +
+                "${formatMoney(DemoBank.DAILY_LIMIT_CENTS)}.",
+        )
         fun checkedPayment(): Payment? {
             val cents = parseCents(amount.text.toString())
             if (cents == null) {
@@ -201,11 +326,11 @@ class MainActivity : Activity() {
         }
 
         fun withPin(primary: Boolean) = button("Continue with PIN", primary) {
-            checkedPayment()?.let { ifSafe(::showPaymentForm) { showPin(it) } }
+            checkedPayment()?.let { ifSafe(::showPaymentForm, guard::paymentRisks) { showPin(it) } }
         }
 
         fun withoutPin(primary: Boolean) = button("Continue without typing a PIN", primary) {
-            checkedPayment()?.let { ifSafe(::showPaymentForm) { payWithoutPin(it) } }
+            checkedPayment()?.let { ifSafe(::showPaymentForm, guard::paymentRisks) { payWithoutPin(it) } }
         }
         if (screenReaderCannotUseKeypad()) {
             body("Your screen reader cannot use the PIN keypad on this Android version. Pay without a PIN instead.")
@@ -237,6 +362,7 @@ class MainActivity : Activity() {
             back = ::showPaymentForm,
             newNonce = { bank.startPayment(payment).also { request = it }.nonce },
         ) { sealedPin -> requestApproval(request, sealedPin) }
+        currentRisks = guard::paymentRisks
     }
 
     private fun payWithoutPin(payment: Payment) {
@@ -253,6 +379,7 @@ class MainActivity : Activity() {
             panel("To", "${payment.recipient}\n${payment.account}")
             body("Use your fingerprint or face to approve exactly this payment.")
         }
+        currentRisks = guard::paymentRisks
         askForBiometrics(
             BiometricPrompt.Builder(this)
                 .setTitle("Pay ${formatMoney(payment.amountCents)}")
@@ -274,11 +401,13 @@ class MainActivity : Activity() {
         onUnlocked: (Signature) -> Unit,
     ) {
         val cancel = CancellationSignal().also { approval = it }
+
+        /** False if this request was dropped. */
+        fun finish(): Boolean = (approval === cancel).also { if (it) approval = null }
         prompt
             .setAllowedAuthenticators(BIOMETRIC_STRONG)
             .setNegativeButton("Cancel", mainExecutor) { _, _ ->
-                approval = null
-                onStopped("You cancelled.")
+                if (finish()) onStopped("You cancelled.")
             }
             .build()
             .authenticate(
@@ -287,13 +416,17 @@ class MainActivity : Activity() {
                 mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        approval = null
-                        onUnlocked(result.cryptoObject!!.signature!!)
+                        if (!finish()) return
+                        val risks = currentRisks
+                        if (risks().isEmpty()) {
+                            onUnlocked(result.cryptoObject!!.signature!!)
+                        } else {
+                            showPaused(if (loggedIn) ::showHome else ::showWelcome, risks)
+                        }
                     }
 
                     override fun onAuthenticationError(code: Int, message: CharSequence) {
-                        approval = null
-                        onStopped(message.toString())
+                        if (finish()) onStopped(message.toString())
                     }
                 },
             )
@@ -327,8 +460,18 @@ class MainActivity : Activity() {
             title(decision.message)
             panel("Amount", formatMoney(payment.amountCents))
             panel("To", "${payment.recipient}\n${payment.account}")
+            bank.heldPayments.firstOrNull { it.payment === payment }?.let { held ->
+                panel("Not sent yet", explain(held))
+                button("Cancel this payment") {
+                    bank.cancelHeld(held.id)
+                    showHome()
+                }
+            }
+            if (decision == Decision.OVER_DAILY_LIMIT) {
+                body("You can send up to ${formatMoney(DemoBank.DAILY_LIMIT_CENTS)} in 24 hours.", Palette.TEXT)
+            }
             if (sealedPin == null) {
-                panel("PIN", "Not typed and not sent. This phone and your fingerprint or face approved it.")
+                panel("PIN", "Not typed and not sent. You approved with this phone and your fingerprint or face.")
             } else {
                 panel(
                     "All that left the keypad (each digit, encrypted)",
@@ -381,7 +524,7 @@ class MainActivity : Activity() {
             val blocked = result.blockedBecause != null
             panel(
                 result.attack,
-                if (blocked) "Blocked: ${result.blockedBecause}" else "Not blocked",
+                if (blocked) "Stopped: ${result.blockedBecause}" else "Not stopped",
                 if (blocked) Palette.ACCENT else Palette.DANGER,
             )
         }
@@ -395,13 +538,19 @@ class MainActivity : Activity() {
         panel("Block screenshots and recording", "On")
         panel("Own keypad, no key highlight", "On")
         panel("Encrypt each character as it is typed", "On")
+        panel("Ignore taps made by software", "On")
+        panel("Log out when you leave or stop using the app", "On")
+        panel(
+            "App closed to debuggers",
+            if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) "On" else "Off, this is a developer build",
+        )
         panel("Hide windows drawn on top", since(Build.VERSION_CODES.S, "Android 12"))
-        panel("Hide keys from spying accessibility apps", since(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "Android 14"))
+        panel("Hide screens from spying accessibility apps", since(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "Android 14"))
         panel("Notice screen recording and pause", since(Build.VERSION_CODES.VANILLA_ICE_CREAM, "Android 15"))
         panel("Payment key in secure hardware", secureHardwareStatus())
-        val risks = guard.risks()
+        val risks = guard.paymentRisks()
         panel(
-            "Signs of remote control right now",
+            "Warning signs right now",
             if (risks.isEmpty()) "None found" else risks.joinToString("\n"),
             if (risks.isEmpty()) Palette.TEXT else Palette.DANGER,
         )
@@ -417,19 +566,19 @@ class MainActivity : Activity() {
 
     // Shared by the password and PIN screens
 
-    private fun ifSafe(retry: () -> Unit, open: () -> Unit) {
-        if (guard.risks().isEmpty()) open() else showPaused(retry)
+    private fun ifSafe(retry: () -> Unit, risks: () -> List<String> = guard::risks, open: () -> Unit) {
+        if (risks().isEmpty()) open() else showPaused(retry, risks)
     }
 
-    private fun showPaused(retry: () -> Unit): Unit = show(back = ::showWelcome) {
+    private fun showPaused(retry: () -> Unit, risks: () -> List<String>): Unit = show(back = ::showWelcome) {
         title("Paused to protect you")
-        body("Someone may be able to see or control this phone, so the keypad was not opened.", Palette.TEXT)
-        guard.risks().forEach { panel("Found", it, Palette.DANGER) }
+        body("Someone may be watching, controlling this phone or misleading you, so the app stopped here.", Palette.TEXT)
+        risks().forEach { panel("Found", it, Palette.DANGER) }
         body(
-            "Stop screen sharing, or turn the app off in Settings, Accessibility. " +
+            "End the call, stop screen sharing, or turn the app off in Settings, Accessibility. " +
                 "A real bank would also contact you another way.",
         )
-        button("Check again") { ifSafe(retry, retry) }
+        button("Check again") { ifSafe(retry, risks, retry) }
     }
 
     private fun secretScreen(
@@ -469,6 +618,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val IDLE_LIMIT_MS = 2 * 60 * 1000
         private val RECIPIENTS = listOf(
             "Demo Electricity" to "0000-1111",
             "Demo Grocery" to "0000-2222",

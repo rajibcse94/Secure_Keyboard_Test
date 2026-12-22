@@ -27,7 +27,11 @@ class DeviceKey(private val context: Context, private val alias: String) {
 
     /** Throws if no fingerprint or face is enrolled. */
     fun getOrCreatePublicKey(): PublicKey {
-        store.getCertificate(alias)?.let { return it.publicKey }
+        if (!store.containsAlias(alias)) create()
+        return store.getCertificate(alias).publicKey
+    }
+
+    private fun create() {
         val hasStrongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         if (hasStrongBox) {
             try {
@@ -36,7 +40,7 @@ class DeviceKey(private val context: Context, private val alias: String) {
                 // Fall through to the phone's standard secure hardware.
             }
         }
-        return generate(strongBox = false)
+        generate(strongBox = false)
     }
 
     /**
@@ -60,7 +64,7 @@ class DeviceKey(private val context: Context, private val alias: String) {
 
     private fun privateKey() = store.getKey(alias, null) as PrivateKey
 
-    private fun generate(strongBox: Boolean): PublicKey {
+    private fun generate(strongBox: Boolean) {
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
@@ -69,10 +73,9 @@ class DeviceKey(private val context: Context, private val alias: String) {
             .setInvalidatedByBiometricEnrollment(true)
             .setIsStrongBoxBacked(strongBox)
             .build()
-        return KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
             .apply { initialize(spec) }
             .generateKeyPair()
-            .public
     }
 
     companion object {

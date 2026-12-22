@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -29,6 +31,9 @@ fun View.dp(value: Int) = context.dp(value)
 
 /** A scrolling page that keeps clear of the status bar, navigation bar and keyboard. */
 class Page(context: Context) : ScrollView(context) {
+    /** Return true to ignore a touch anywhere on the page. */
+    var refuseTouch: (MotionEvent) -> Boolean = { false }
+
     val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(20), dp(20), dp(20))
@@ -44,6 +49,16 @@ class Page(context: Context) : ScrollView(context) {
             insets
         }
     }
+
+    /** Android 14+: only declared accessibility tools, such as TalkBack, can read or press anything here. */
+    fun hideFromSpyingApps() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setAccessibilityDataSensitive(ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
+    }
+
+    override fun onFilterTouchEventForSecurity(event: MotionEvent) =
+        !refuseTouch(event) && super.onFilterTouchEventForSecurity(event)
 
     fun <T : View> add(view: T, topMargin: Int = 0): T {
         column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {

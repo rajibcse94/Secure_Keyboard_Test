@@ -3,7 +3,12 @@ package com.example.securekeypad.security
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import java.util.function.Consumer
@@ -11,7 +16,13 @@ import java.util.function.Consumer
 /** Screen protections for one activity, and checks for signs that someone else is watching. */
 class ScreenGuard(private val activity: Activity, private val onRiskChanged: () -> Unit) {
     private var beingRecorded = false
-    private var recordingCallback: Consumer<Int>? = null
+
+    /** Undoes everything startWatching did. */
+    private val stopActions = mutableListOf<() -> Unit>()
+
+    private val accessibility by lazy { activity.getSystemService(AccessibilityManager::class.java) }
+    private val displays by lazy { activity.getSystemService(DisplayManager::class.java) }
+    private val audio by lazy { activity.getSystemService(AudioManager::class.java) }
 
     /** Call from onCreate, before any content is shown. */
     fun protectWindow() {
@@ -21,23 +32,41 @@ class ScreenGuard(private val activity: Activity, private val onRiskChanged: () 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false)
     }
 
-    /** Call from onStart. */
+    /** Call from onStart. Reports a risk that begins while a secret is being typed, not only before. */
     fun startWatching() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
-        val callback = Consumer<Int> { state ->
-            beingRecorded = state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
-            onRiskChanged()
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = onRiskChanged()
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) = Unit
         }
-        recordingCallback = callback
-        val initial = activity.windowManager.addScreenRecordingCallback(activity.mainExecutor, callback)
-        beingRecorded = initial == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+        displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        stopActions += { displays.unregisterDisplayListener(displayListener) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener { onRiskChanged() }
+            audio.addOnModeChangedListener(activity.mainExecutor, listener)
+            stopActions += { audio.removeOnModeChangedListener(listener) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val listener = AccessibilityManager.AccessibilityServicesStateChangeListener { onRiskChanged() }
+            accessibility.addAccessibilityServicesStateChangeListener(activity.mainExecutor, listener)
+            stopActions += { accessibility.removeAccessibilityServicesStateChangeListener(listener) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val callback = Consumer<Int> { state ->
+                beingRecorded = state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+                onRiskChanged()
+            }
+            val initial = activity.windowManager.addScreenRecordingCallback(activity.mainExecutor, callback)
+            beingRecorded = initial == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+            stopActions += { activity.windowManager.removeScreenRecordingCallback(callback) }
+        }
     }
 
     /** Call from onStop. */
     fun stopWatching() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
-        recordingCallback?.let(activity.windowManager::removeScreenRecordingCallback)
-        recordingCallback = null
+        stopActions.forEach { it() }
+        stopActions.clear()
         beingRecorded = false
     }
 
@@ -45,19 +74,38 @@ class ScreenGuard(private val activity: Activity, private val onRiskChanged: () 
     fun risks(): List<String> = buildList {
         if (beingRecorded) add("The screen is being recorded or shared.")
 
-        val displays = activity.getSystemService(DisplayManager::class.java)
         if (displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).isNotEmpty()) {
             add("The screen is being shown on another display.")
         }
 
-        activity.getSystemService(AccessibilityManager::class.java)
-            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-            .filter(::canReadScreenWithoutBeingAnAccessibilityTool)
-            .forEach { service ->
-                val name = service.resolveInfo?.loadLabel(activity.packageManager) ?: "An unknown app"
-                add("\"$name\" is allowed to read and control the screen.")
-            }
+        if (Settings.Global.getInt(activity.contentResolver, Settings.Global.ADB_ENABLED, 0) != 0) {
+            add("USB debugging is on, so a computer could control this phone. Turn it off in Developer options.")
+        }
+
+        enabledServices().filter(::canReadScreenWithoutBeingAnAccessibilityTool).forEach { service ->
+            val name = service.resolveInfo?.loadLabel(activity.packageManager) ?: "An unknown app"
+            add("\"$name\" is allowed to read and control the screen.")
+        }
     }
+
+    /** A scammer often stays on the phone while the customer pays, so payments wait until the call ends. */
+    fun paymentRisks(): List<String> = risks() + listOfNotNull(
+        "You are on a call. A real bank never asks you to pay or move money during a call."
+            .takeIf { audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION },
+    )
+
+    /**
+     * True for a tap made by software instead of a finger. A real touchscreen has a device number of
+     * 1 or more. Best effort only: a rooted phone, or a computer with USB debugging, can fake it.
+     */
+    fun isRemoteTouch(event: MotionEvent) = event.deviceId < 1 && !accessibilityToolMayTap()
+
+    /** TalkBack and similar tools tap for their users, so their taps are let through. */
+    private fun accessibilityToolMayTap() = accessibility.isTouchExplorationEnabled ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && enabledServices().any { it.isAccessibilityTool })
+
+    private fun enabledServices() =
+        accessibility.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
 
     private fun canReadScreenWithoutBeingAnAccessibilityTool(service: AccessibilityServiceInfo): Boolean {
         val canRead = service.capabilities and
