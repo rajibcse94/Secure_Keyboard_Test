@@ -5,6 +5,7 @@
     <!-- No INTERNET permission: the "bank" runs inside the app with fake data. -->
 
     <application
+        android:name=".ui.DemoApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
@@ -21,10 +22,5 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Deliberately unprotected, for comparison only. -->
-        <activity
-            android:name=".ui.OrdinaryPinActivity"
-            android:exported="false" />
     </application>
 </manifest>

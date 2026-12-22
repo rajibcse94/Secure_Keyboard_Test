@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.accessibility.AccessibilityEvent
+import android.widget.EditText
 import android.widget.FrameLayout
 import java.security.KeyPairGenerator
 import java.util.concurrent.CopyOnWriteArrayList
@@ -37,6 +38,17 @@ class KeyboardActivity : Activity() {
     companion object {
         val BANK = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val NONCE = ByteArray(16) { it.toByte() }
+    }
+}
+
+/** An ordinary text box, which normally opens the phone's keyboard. */
+class TextFieldActivity : Activity() {
+    lateinit var field: EditText
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        field = EditText(this)
+        setContentView(field)
     }
 }
 

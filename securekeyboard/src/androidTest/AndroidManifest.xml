@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name="io.github.rajibcse94.securekeyboard.KeyboardActivity" />
+        <activity android:name="io.github.rajibcse94.securekeyboard.TextFieldActivity" />
         <!-- A stand-in for a hacker's app. It says it is an accessibility tool, but it came from no store. -->
         <service
             android:name="io.github.rajibcse94.securekeyboard.SpyService"

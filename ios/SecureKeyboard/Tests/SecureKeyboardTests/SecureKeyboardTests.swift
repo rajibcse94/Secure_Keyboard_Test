@@ -204,6 +204,46 @@ final class SecureKeyboardTests: XCTestCase, SecureKeyboardDelegate {
         XCTAssertEqual(before, picture(of: key))
     }
 
+    func testKeysDoNotSlideWhenTheAppIsAnimating() throws {
+        let keyboard = try shown(strength: .strongest)
+        UIView.animate(withDuration: 10) {
+            try? self.tap("1", on: keyboard)
+            self.window.layoutIfNeeded()
+        }
+        XCTAssertEqual(keys(keyboard).count, 12)
+        for key in keys(keyboard) { XCTAssertNil(key.layer.animationKeys(), "\(key.label.text ?? "") moves") }
+    }
+
+    func testOrdinaryTextCanBeTyped() throws {
+        let keyboard = TextKeyboardView(maxLength: 5, initialText: "A")
+        var changes: [String] = []
+        var done: [String] = []
+        keyboard.onTextChanged = { changes.append($0) }
+        keyboard.onDone = { done.append($0) }
+        for text in ["⇧", "B", "⇧", "c", "space", "⌫", "#+=", "@", "OK", "1", "2"] {
+            try XCTUnwrap(keys(keyboard).first { $0.label.text == text }, "No \(text) key").pressed()
+        }
+        XCTAssertEqual(changes, ["AB", "ABc", "ABc ", "ABc", "ABc@", "ABc@1"])
+        XCTAssertEqual(done, ["ABc@"])
+    }
+
+    func testNoOtherKeyboardCanBeUsed() {
+        window.makeKeyAndVisible()
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 40)
+        let fields: [UIView] = [UITextField(frame: frame), UITextView(frame: frame)]
+        for field in fields {
+            window.addSubview(field)
+            field.becomeFirstResponder()
+            XCTAssertTrue(field.isFirstResponder, "without the lock it opens")
+            field.resignFirstResponder()
+
+            KeyboardLock.start()
+            defer { KeyboardLock.stop() }
+            field.becomeFirstResponder()
+            XCTAssertFalse(field.isFirstResponder)
+        }
+    }
+
     func testItNeverOpensAKeyboardThatAnotherCompanyMade() throws {
         XCTAssertFalse(try shown().canBecomeFirstResponder)
     }

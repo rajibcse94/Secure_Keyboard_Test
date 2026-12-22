@@ -1,10 +1,12 @@
 package com.example.securekeypad
 
+import android.content.pm.PackageManager
 import android.os.Looper
 import android.provider.Settings
 import android.security.keystore.KeyProperties
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.TextView
 import com.example.securekeypad.bank.DemoBank
@@ -107,6 +109,23 @@ class MainActivityTest {
         tap("Type a PIN")
         val layouts = List(6) { keys().also { tap("7") } }
         assertNotEquals(1, layouts.distinct().size)
+    }
+
+    @Test fun ordinaryTextUsesTheAppsOwnKeyboard() {
+        tap("Type ordinary text")
+        for (key in listOf("⇧", "R", "⇧", "a", "space", "1", "2", "⌫")) tap(key)
+        assertNotNull(find("Ra 1"))
+    }
+
+    @Test fun noOtherKeyboardCanOpen() {
+        val flags = activity.window.attributes.flags
+        assertNotEquals(0, flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+    }
+
+    /** An app offers a keyboard to the rest of the phone only by declaring such a service. */
+    @Test fun otherAppsCannotUseThisKeyboard() {
+        val info = activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_SERVICES)
+        assertTrue(info.services.orEmpty().none { it.permission == android.Manifest.permission.BIND_INPUT_METHOD })
     }
 
     @Test fun aRiskIsExplainedAndTheKeyboardComesBackWhenItIsGone() {

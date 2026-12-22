@@ -14,17 +14,6 @@ public protocol SecureKeyboardDelegate: AnyObject {
     func secureKeyboardDidRunOutOfTime(_ keyboard: SecureKeyboardView)
 }
 
-/// Lets the keyboard match the app it is in. A key never changes colour when it is pressed.
-public struct KeyboardColors {
-    public var key = UIColor.secondarySystemFill
-    public var specialKey = UIColor.systemFill
-    public var keyText = UIColor.label
-    public var okKey = UIColor(red: 0.04, green: 0.43, blue: 0.31, alpha: 1)
-    public var okText = UIColor.white
-
-    public init() {}
-}
-
 /// A keyboard drawn by the app itself, so neither Apple's keyboard nor one the customer installed ever sees
 /// the PIN or password.
 ///
@@ -32,8 +21,8 @@ public struct KeyboardColors {
 /// many there are, and gets the encrypted result from `take()`.
 ///
 /// iOS has no supported way to block a screenshot. So the keyboard makes a picture of it worthless: no key
-/// lights up, no character is shown, and the keys move. While the screen is recorded, mirrored or shared, it
-/// erases what was typed and removes its keys.
+/// lights up, moves, sounds or vibrates, no character is shown, and PIN digits are in new places each time.
+/// While the screen is recorded, mirrored or shared, it erases what was typed and removes its keys.
 public final class SecureKeyboardView: UIView {
     public static let nonceBytes = 16
     public static let maxCharacters = 32
@@ -59,9 +48,8 @@ public final class SecureKeyboardView: UIView {
 
     private let mode: Mode
     private let strength: Strength
-    private let colors: KeyboardColors
     private let secret: SecretBuffer
-    private let rowsView = UIStackView()
+    private let keysView: KeysView
     private var places: KeyPlaces
     private var upperCase = false
     private var symbols = false
@@ -81,28 +69,18 @@ public final class SecureKeyboardView: UIView {
         maxLength: Int,
         bankKey: BankKey,
         newNonce: @escaping () -> Data,
-        colors: KeyboardColors = KeyboardColors(),
         strength: Strength = .easy
     ) {
         self.mode = mode
-        self.colors = colors
         self.strength = strength
         places = KeyPlaces(shufflePassword: strength == .strongest)
         secret = SecretBuffer(capacity: maxLength, bankKey: bankKey, newNonce: newNonce)
+        keysView = KeysView(large: mode == .pin)
         super.init(frame: .zero)
         semanticContentAttribute = .forceLeftToRight
         isExclusiveTouch = true
-        rowsView.axis = .vertical
-        rowsView.distribution = .fillEqually
-        rowsView.spacing = spacing
-        rowsView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rowsView)
-        NSLayoutConstraint.activate([
-            rowsView.topAnchor.constraint(equalTo: topAnchor),
-            rowsView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            rowsView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            rowsView.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        keysView.fill(self)
+        keysView.onPress = { [weak self] in self?.press($0) }
         if #available(iOS 17.0, *) {
             registerForTraitChanges([UITraitSceneCaptureState.self]) { (view: SecureKeyboardView, _: UITraitCollection) in
                 view.checkForCapture()
@@ -118,7 +96,7 @@ public final class SecureKeyboardView: UIView {
     public var length: Int { secret.length }
 
     public override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: mode == .pin ? 288 : 270)
+        CGSize(width: UIView.noIntrinsicMetric, height: keysView.height)
     }
 
     /// Hands over the encrypted characters, forgets them, and moves the keys. Nil if nothing was typed.
@@ -261,86 +239,12 @@ public final class SecureKeyboardView: UIView {
 
     // MARK: Drawing
 
-    private var spacing: CGFloat { mode == .pin ? 10 : 5 }
-
     /// Draws the keys, or keeps their space empty while stopped or off screen.
     private func showKeys() {
-        rowsView.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard window != nil, appIsActive, !stopped else { return }
+        guard window != nil, appIsActive, !stopped else { return keysView.show([]) }
         let rows = mode == .pin
             ? KeyLayout.pin(places)
             : KeyLayout.password(places, upperCase: upperCase, symbols: symbols)
-        for row in rows {
-            let rowView = UIStackView()
-            rowView.spacing = spacing
-            rowView.distribution = .fill
-            let keys = row.map(keyView)
-            keys.forEach(rowView.addArrangedSubview)
-            for (key, view) in zip(row, keys).dropFirst() {
-                let share: CGFloat = key == .character(" ") ? 3 : 1
-                view.widthAnchor.constraint(equalTo: keys[0].widthAnchor, multiplier: share).isActive = true
-            }
-            rowsView.addArrangedSubview(rowView)
-        }
+        keysView.show(rows, upperCase: upperCase, symbols: symbols)
     }
-
-    /// A key that looks, sounds and feels the same whether or not it is being pressed.
-    private func keyView(_ key: Key) -> UIView {
-        let view = KeyView { [weak self] in self?.press(key) }
-        view.layer.cornerRadius = 8
-        view.label.font = .systemFont(ofSize: mode == .pin ? 26 : 19)
-        view.label.textColor = key == .done ? colors.okText : colors.keyText
-        view.backgroundColor = colors.specialKey
-        switch key {
-        case .character(let character):
-            view.label.text = character == " " ? "space" : String(character)
-            view.backgroundColor = colors.key
-        case .delete:
-            view.label.text = "⌫"
-            view.accessibilityLabel = "Delete"
-        case .done:
-            view.label.text = "OK"
-            view.backgroundColor = colors.okKey
-        case .shift:
-            view.label.text = "⇧"
-            view.accessibilityLabel = upperCase ? "Lower case" : "Upper case"
-        case .symbols:
-            view.label.text = symbols ? "abc" : "#+="
-            view.accessibilityLabel = symbols ? "Letters" : "Symbols"
-        }
-        if view.accessibilityLabel == nil { view.accessibilityLabel = view.label.text }
-        return view
-    }
-}
-
-/// Not a UIButton, because a button changes its look while it is pressed.
-final class KeyView: UIControl {
-    let label = UILabel()
-    private let onPress: () -> Void
-
-    init(onPress: @escaping () -> Void) {
-        self.onPress = onPress
-        super.init(frame: .zero)
-        isExclusiveTouch = true
-        isAccessibilityElement = true
-        accessibilityTraits = .keyboardKey
-        label.textAlignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        addTarget(self, action: #selector(pressed), for: .touchUpInside)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("Not used") }
-
-    override func accessibilityActivate() -> Bool {
-        onPress()
-        return true
-    }
-
-    @objc func pressed() { onPress() }
 }

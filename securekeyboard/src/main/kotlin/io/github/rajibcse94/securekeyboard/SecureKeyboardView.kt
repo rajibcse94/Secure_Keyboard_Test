@@ -4,23 +4,19 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
-import android.widget.TextView
 import java.security.SecureRandom
 
 /**
  * A keyboard drawn by the app itself, so the phone's keyboard never sees the PIN or password.
  *
  * Each character is encrypted for the bank as its key is pressed. The rest of the app is only told
- * how many there are, and gets the encrypted result from [take].
+ * how many there are, and gets the encrypted result from [take]. Nothing on the screen shows which key was
+ * pressed: no key lights up, moves, sounds or vibrates, and no character is shown.
  *
  * The keyboard protects itself. While it is on screen it blocks screenshots of its window and watches
  * for recording, remote control and spying apps. If it finds one, it erases what was typed, removes
@@ -39,7 +35,6 @@ class SecureKeyboardView(
     newNonce: () -> ByteArray,
     private val listener: Listener,
     policy: SecurityPolicy = SecurityPolicy(),
-    private val colors: KeyboardColors = KeyboardColors(),
     private val strength: Strength = Strength.EASY,
 ) : LinearLayout(context) {
 
@@ -75,6 +70,7 @@ class SecureKeyboardView(
         fun onTimeUp()
     }
 
+    private val keyViews = KeyViews(this, large = mode == Mode.PIN, ::press)
     private val random = SecureRandom()
     private val secret = SecretBuffer(maxLength, bankKey, newNonce)
     private val guard = ScreenGuard(activityOf(context), policy, ::onRiskChanged)
@@ -139,7 +135,7 @@ class SecureKeyboardView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         guard.protectWindow()
-        blockCaptureOfThisWindow()
+        blockCaptureOfItsWindow()
         startWatching()
     }
 
@@ -190,14 +186,6 @@ class SecureKeyboardView(
 
     private fun softwareInput() =
         Risk(Risk.Kind.SOFTWARE_INPUT, context.getString(R.string.securekeyboard_risk_software_input))
-
-    /** The keyboard may be in a dialog, which has its own window. */
-    private fun blockCaptureOfThisWindow() {
-        val params = rootView.layoutParams as? WindowManager.LayoutParams ?: return
-        if (params.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) return
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_SECURE
-        context.getSystemService(WindowManager::class.java).updateViewLayout(rootView, params)
-    }
 
     private fun startWatching() {
         if (watching) return onRiskChanged()
@@ -283,66 +271,12 @@ class SecureKeyboardView(
 
     /** Draws the keys, or keeps their space empty while stopped or off screen. */
     private fun showKeys() {
-        removeAllViews()
-        val keysAllowed = watching && !stopped
         val rows = when (mode) {
             Mode.PIN -> KeyLayout.pin(places)
             Mode.PASSWORD -> KeyLayout.password(places, upperCase, symbols)
         }
-        for (row in rows) {
-            val rowView = LinearLayout(context)
-            if (keysAllowed) {
-                for (key in row) {
-                    val weight = if (key == Key.Character(' ')) 3f else 1f
-                    rowView.addView(keyView(key), LayoutParams(0, LayoutParams.MATCH_PARENT, weight).apply {
-                        val gap = dp(if (mode == Mode.PIN) 5 else 2)
-                        setMargins(gap, gap, gap, gap)
-                    })
-                }
-            }
-            addView(rowView, LayoutParams(LayoutParams.MATCH_PARENT, dp(if (mode == Mode.PIN) 72 else 54)))
-        }
+        keyViews.show(rows, upperCase, symbols, visible = watching && !stopped)
     }
-
-    /** A key that looks, sounds and feels the same whether or not it is being pressed. */
-    private fun keyView(key: Key): View = TextView(context).apply {
-        text = when (key) {
-            is Key.Character -> if (key.char == ' ') context.getString(R.string.securekeyboard_space) else key.char.toString()
-            Key.Delete -> "⌫"
-            Key.Done -> context.getString(R.string.securekeyboard_ok)
-            Key.Shift -> "⇧"
-            Key.Symbols -> if (symbols) "abc" else "#+="
-        }
-        val description = when (key) {
-            is Key.Character -> null
-            Key.Delete -> R.string.securekeyboard_delete
-            Key.Done -> R.string.securekeyboard_ok
-            Key.Shift -> if (upperCase) R.string.securekeyboard_lower_case else R.string.securekeyboard_upper_case
-            Key.Symbols -> if (symbols) R.string.securekeyboard_letters else R.string.securekeyboard_symbols
-        }
-        contentDescription = description?.let(context::getString)
-        gravity = Gravity.CENTER
-        maxLines = 1
-        textSize = if (mode == Mode.PIN) 26f else 18f
-        setTextColor(if (key == Key.Done) colors.okText else colors.keyText)
-        val keyColor = when (key) {
-            is Key.Character -> colors.key
-            Key.Done -> colors.okKey
-            else -> colors.specialKey
-        }
-        background = GradientDrawable().apply {
-            cornerRadius = dp(8).toFloat()
-            setColor(keyColor)
-        }
-        isFocusable = true // Before Android 8 a clickable view does not get this by itself.
-        isSoundEffectsEnabled = false
-        isHapticFeedbackEnabled = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) defaultFocusHighlightEnabled = false
-        filterTouchesWhenObscured = true
-        setOnClickListener { press(key) }
-    }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         const val NONCE_BYTES = 16
