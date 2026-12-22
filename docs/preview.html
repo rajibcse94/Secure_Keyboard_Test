@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Secure keypad preview</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#f3f5f6);--mute:light-dark(#4c5660,#aab4bd);--line:light-dark(#cfd5da,#3a444d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}.in{max-width:1000px;margin:auto}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 10px;font-weight:800}
+h2{font-size:26px;line-height:1.15;margin:0 0 10px}p{margin:0 0 12px;max-width:68ch}.mute{color:var(--mute)}
+button{font:700 16px Manrope,system-ui,sans-serif;min-height:44px;border-radius:9px;border:0;cursor:pointer;color:inherit}
+button:focus-visible{outline:3px solid #1769e0;outline-offset:2px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button{padding:0 18px;background:none;border:2px solid var(--ink)}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.slab{background:#ffd84a;color:#101418}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,330px));gap:clamp(10px,4vw,56px);justify-content:center}
+.pair h2{font-size:clamp(16px,2.6vw,22px)}
+.phone{background:#101418;border-radius:28px;padding:9px}.scr{background:#fff;color:#101418;border-radius:20px;height:480px;padding:18px 12px 12px;display:flex;flex-direction:column;overflow:hidden}
+.scr b{font-size:18px;line-height:1.2}.scr small{font-size:13px;color:#4c5660}
+.dots{font-size:clamp(18px,4vw,26px);letter-spacing:.12em;text-align:center;margin:auto 0;min-height:40px;white-space:nowrap}
+.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.keys button,.keys span{background:#e9edeb;color:#101418;font-size:21px;height:52px;border-radius:9px;display:grid;place-items:center;font-weight:700}
+.keys .hit{background:#e8251a;color:#fff}.keys .ok{background:#0b6e4f;color:#fff;font-size:17px}
+.dark{background:#000;color:#fff;align-items:center;justify-content:center;text-align:center}.dark small{color:#c3cbd1}
+.go{background:#0b6e4f;color:#fff;margin-top:auto;min-height:56px}.log{margin:12px 0 0;font-weight:700;min-height:72px;overflow-wrap:anywhere}
+.att{display:grid;gap:0;margin:0;padding:0;list-style:none}.att li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 24px;padding:14px 0;border-top:1px solid var(--line)}.att b{color:light-dark(#0b6e4f,#6fd6ae)}
+</style></head><body>
+<div class="band"><div class="in"><h1>Watch a hacker try to read your PIN</h1>
+<p class="mute">Choose an app, then type the fake PIN 482615 on the left phone. The right phone shows what someone watching your phone would get. This is a simulation, so never type a real PIN here.</p>
+<div class="tabs"><button id="m0">Ordinary app</button><button id="m1">Secure app</button><button id="again">Start again</button></div></div></div>
+<div class="band slab"><div class="pair"><div><h2>Your phone</h2><div class="phone"><div class="scr" id="own"></div></div><p class="log" id="ownlog" aria-live="polite"></p></div>
+<div><h2>What the hacker sees</h2><div class="phone"><div class="scr" id="hack"></div></div><p class="log" id="hacklog" aria-live="polite"></p></div></div></div>
+<div class="band"><div class="in"><h2>If the hacker gets the PIN another way</h2><p class="mute">The secure app still blocks these, because the bank also needs your phone's own key and your fingerprint or face.</p>
+<ul class="att"><li>Uses your correct PIN on another phone<b>Blocked: not signed by your phone</b></li><li>Changes the amount or recipient after you approve<b>Blocked: approval no longer matches</b></li><li>Sends your approved payment a second time<b>Blocked: each approval works once</b></li></ul></div></div>
+<div class="band"><div class="in"><h2>What this cannot promise</h2><p>If a hacker has full system control of the phone (a rooted phone), no app can guarantee that typing stays hidden. The bank must also check the phone's health and watch for unusual payments on its own servers.</p></div></div>
+<script>{
+const $=i=>document.getElementById(i),rm=()=>[..."1234567890"],mix=a=>{for(let i=a.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+let safe=0,pin="",hit="",step="pin",order=rm(),err="",t;
+const keys=(tag,h)=>[...order.slice(0,9),"⌫",order[9],"OK"].map(k=>`<${tag} ${tag=="button"?`data-k="${k}" aria-label="${k=="⌫"?"Delete":k}"`:""} class="${k==h?"hit":k=="OK"?"ok":""}">${k}</${tag}>`).join("");
+const dots=show=>[...Array(6)].map((_,i)=>i<pin.length?(show&&i==pin.length-1&&hit?pin[i]:"●"):"○").join("");
+const pad=(tag,show)=>`<b>Payment PIN</b><small>$250.00 to Demo Electricity</small><div class="dots">${dots(show)}</div><div class="keys">${keys(tag,show?hit:"")}</div>`;
+function draw(){
+ $("m0").setAttribute("aria-pressed",!safe);$("m1").setAttribute("aria-pressed",!!safe);
+ const done=`<b>Payment approved</b><small>$250.00 to Demo Electricity. No real money moved.</small>`;
+ $("own").className="scr";
+ $("own").innerHTML=step=="pin"?pad("button",!safe):step=="bio"?`<b>Pay $250.00</b><small>To Demo Electricity<br>Account 0000-1111</small><p style="margin-top:24px">Check the amount and recipient, then use your fingerprint or face.</p><button class="go" data-k="bio">Pretend fingerprint</button>`:done;
+ $("hack").className="scr"+(safe?" dark":"");
+ $("hack").innerHTML=safe?`<b>Black screen</b><small>Screen capture is blocked</small>`:step=="pin"?pad("span",1):done;
+ $("ownlog").textContent=err||(step=="pin"?(safe?"No key lights up, and the digits move every time.":"The pressed key lights up and the last digit shows."):step=="bio"?"The PIN is already encrypted and erased from the keypad.":safe?"Approved with your PIN, your phone and your fingerprint.":"Paid with only a PIN.");
+ $("hacklog").textContent=safe?"PIN captured: nothing":"PIN captured: "+(pin||"waiting…");
+}
+function reset(m){clearTimeout(t);safe=m;pin="";hit="";step="pin";err="";order=safe?mix(rm()):rm();draw()}
+$("own").onclick=e=>{const k=e.target.closest("[data-k]")?.dataset.k;if(!k)return;err="";
+ if(k=="bio")step="done";
+ else if(k=="⌫")pin=pin.slice(0,-1);
+ else if(k=="OK"){if(pin!="482615"){err=pin.length<6?"Enter all 6 digits.":"Wrong PIN. Use 482615.";if(pin.length==6){pin="";if(safe)order=mix(rm())}}else step=safe?"bio":"done"}
+ else if(pin.length<6){pin+=k;if(!safe){hit=k;clearTimeout(t);t=setTimeout(()=>{hit="";draw();},900)}}
+ draw();const f=$("own").querySelector(`[data-k="${k}"]`);if(f&&e.detail==0)f.focus()};
+$("m0").onclick=()=>reset(0);$("m1").onclick=()=>reset(1);$("again").onclick=()=>reset(safe);
+pin="482";hit="2";draw();
+}</script></body></html>
