@@ -78,7 +78,7 @@ normal keyboard, which is not in this picture.
 
 ## How the app works
 
-![Flowchart in 12 steps: open the app, phone safety check, log in with fingerprint or face, bank checks it is you, choose the payment, second safety check with no phone call, PIN or no PIN, approve with fingerprint or face, bank checks the approval, the daily limit and whether the payment looks normal, then the money is sent at once or held for 24 hours, then the result and logout](docs/images/app-flowchart.png)
+![Flowchart from opening the app to logout, with the secure keyboard in detail. The app checks the phone is safe, you log in with fingerprint or face, and you choose a payment. The bank asks for 3 of 6 PIN digits and the app opens its own keyboard. For each digit: you tap, the app checks the tap is safe or erases the typing, the digit is encrypted, and all digits move. Then you approve with fingerprint or face, and the bank checks everything and sends the money or holds it for 24 hours.](docs/images/app-flowchart.png)
 
 Blue steps run in the phone app, yellow steps use the phone's secure hardware, and green steps belong on the
 bank's server. In this demo the bank is a pretend one inside the app.
