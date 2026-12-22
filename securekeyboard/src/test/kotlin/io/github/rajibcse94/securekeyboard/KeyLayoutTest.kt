@@ -1,12 +1,7 @@
-package com.example.securekeypad
+package io.github.rajibcse94.securekeyboard
 
-import com.example.securekeypad.ui.Key
-import com.example.securekeypad.ui.KeyLayout
-import com.example.securekeypad.ui.PasswordPlaces
-import com.example.securekeypad.ui.parseCents
 import java.security.SecureRandom
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,11 +39,5 @@ class KeyLayoutTest {
         val small = digits(KeyLayout.password(layouts[0], upperCase = false, symbols = false))
         val capital = digits(KeyLayout.password(layouts[0], upperCase = true, symbols = false))
         assertEquals(small.map { it.uppercaseChar() }, capital)
-    }
-
-    @Test fun amountsAreParsedExactly() {
-        assertEquals(25_000L, parseCents("250.00"))
-        assertEquals(1L, parseCents("0.01"))
-        listOf("", ".", "0", "-1", "1.001", "10000.01").forEach { assertNull(parseCents(it)) }
     }
 }

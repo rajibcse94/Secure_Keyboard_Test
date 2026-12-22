@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.securekeypad"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3-demo"
+        versionCode = 5
+        versionName = "1.4-demo"
     }
     buildTypes {
         release {
@@ -26,6 +26,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":securekeyboard"))
+    // Only because the pretend bank runs inside this demo. A real app must never contain the server part.
+    implementation(project(":bank-server-example"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
 }

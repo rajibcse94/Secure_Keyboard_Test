@@ -1,8 +1,7 @@
 package com.example.securekeypad.bank
 
 import com.example.securekeypad.security.DeviceKey
-import com.example.securekeypad.security.SecretBuffer
-import com.example.securekeypad.security.SecretSealer
+import io.github.rajibcse94.securekeyboard.SecretBuffer
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -27,7 +26,7 @@ object AttackSimulator {
             registerLoginKey(ownerLogin.public)
         }
 
-        val stolenPassword = bank.login(type(bank, DemoBank.DEMO_PASSWORD, bank.startLogin()))
+        val stolenPassword = bank.login(typePassword(bank, DemoBank.DEMO_PASSWORD, bank.startLogin()))
 
         val loginFromOtherPhone = bank.loginWithPhone(sign(hackerPhone, DemoBank.loginMessage(bank.startLogin())))
 
@@ -72,8 +71,8 @@ object AttackSimulator {
         }
 
         val guessedPassword = DemoBank().let { copy ->
-            repeat(DemoBank.MAX_WRONG_PASSWORDS) { copy.login(type(copy, "guess$it", copy.startLogin())) }
-            copy.login(type(copy, DemoBank.DEMO_PASSWORD, copy.startLogin()))
+            repeat(DemoBank.MAX_WRONG_PASSWORDS) { copy.login(typePassword(copy, "guess$it", copy.startLogin())) }
+            copy.login(typePassword(copy, DemoBank.DEMO_PASSWORD, copy.startLogin()))
         }
 
         val watchedDigits = takenOverPhone(ownerPhone).let { copy ->
@@ -130,8 +129,11 @@ object AttackSimulator {
     private fun newPhone(): KeyPair =
         KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
-    private fun type(bank: DemoBank, secret: String, nonce: ByteArray): ByteArray =
-        SecretBuffer(SecretSealer.MAX_CHARACTERS, bank.sealer) { nonce }.apply { secret.forEach(::append) }.take()
+    private fun typePassword(bank: DemoBank, password: String, nonce: ByteArray) =
+        type(bank, password, nonce, DemoBank.MAX_PASSWORD_LENGTH)
+
+    private fun type(bank: DemoBank, secret: String, nonce: ByteArray, places: Int = DemoBank.PIN_DIGITS_ASKED): ByteArray =
+        SecretBuffer(places, bank.publicKey) { nonce }.apply { secret.forEach(::append) }.take()
 
     private fun approve(phone: KeyPair, request: PaymentRequest, sealedPin: ByteArray?) =
         sign(phone, DemoBank.approvalMessage(request, sealedPin))

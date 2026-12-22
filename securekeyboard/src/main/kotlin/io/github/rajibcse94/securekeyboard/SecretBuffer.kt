@@ -1,9 +1,10 @@
-package com.example.securekeypad.security
+package io.github.rajibcse94.securekeyboard
 
 import java.io.ByteArrayOutputStream
 
 /**
- * Holds a PIN or password while it is being typed.
+ * Holds a PIN or password while it is being typed. [SecureKeyboardView] uses it for you. It is public
+ * so that tests of the bank's side can make the same thing the keyboard makes.
  *
  * Each character is encrypted for the bank the moment it arrives, and only the encrypted form is
  * kept. The app has no key that opens it, so not even this class can read back what was typed.
@@ -12,9 +13,14 @@ import java.io.ByteArrayOutputStream
  */
 class SecretBuffer(
     private val capacity: Int,
-    private val sealer: SecretSealer,
+    bankKey: BankKey,
     private val newNonce: () -> ByteArray,
 ) {
+    init {
+        require(capacity in 1..SecureKeyboardView.MAX_CHARACTERS)
+    }
+
+    private val sealer = SecretSealer(bankKey)
     private val sealedCharacters = ArrayList<ByteArray>(capacity)
     private var nonce: ByteArray? = null
 
@@ -23,7 +29,7 @@ class SecretBuffer(
     fun append(char: Char): Boolean {
         require(char.code in 0x20..0x7E) { "Only printable ASCII is supported" }
         if (length == capacity) return false
-        val currentNonce = nonce ?: newNonce().also { nonce = it }
+        val currentNonce = nonce ?: newNonce().copyOf().also { nonce = it }
         sealedCharacters += sealer.seal(char, position = length, currentNonce)
         return true
     }
@@ -37,10 +43,14 @@ class SecretBuffer(
         nonce = null
     }
 
-    /** The encrypted characters in order. The buffer is empty afterwards. */
+    /** The encrypted characters in order, always the same size. The buffer is empty afterwards. */
     fun take(): ByteArray {
+        check(length > 0) { "Nothing was typed" }
+        val currentNonce = checkNotNull(nonce)
         val out = ByteArrayOutputStream()
+        out.write(sealer.header())
         sealedCharacters.forEach(out::write)
+        for (position in length until capacity) out.write(sealer.sealEmpty(position, currentNonce))
         wipe()
         return out.toByteArray()
     }

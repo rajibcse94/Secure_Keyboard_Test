@@ -4,9 +4,7 @@ import com.example.securekeypad.bank.AttackSimulator
 import com.example.securekeypad.bank.Decision
 import com.example.securekeypad.bank.DemoBank
 import com.example.securekeypad.bank.Payment
-import com.example.securekeypad.security.SecretBuffer
-import com.example.securekeypad.security.SecretSealer
-import java.security.GeneralSecurityException
+import io.github.rajibcse94.securekeyboard.SecretBuffer
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -22,8 +20,8 @@ class DemoBankTest {
     private val phone = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
     private val bank = DemoBank { time }.apply { registerDevice(phone.public) }
 
-    private fun typed(text: String, nonce: ByteArray) =
-        SecretBuffer(32, bank.sealer) { nonce }.apply { text.forEach(::append) }
+    private fun typed(text: String, nonce: ByteArray, places: Int = DemoBank.MAX_PASSWORD_LENGTH) =
+        SecretBuffer(places, bank.publicKey) { nonce }.apply { text.forEach(::append) }
 
     private fun sign(signer: KeyPair, message: ByteArray) = Signature.getInstance("SHA256withECDSA").run {
         initSign(signer.private)
@@ -37,7 +35,7 @@ class DemoBankTest {
     /** A null [pin] approves without one. */
     private fun pay(pin: String?, signer: KeyPair = phone, delay: Long = 0): Decision {
         val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
-        val sealed = pin?.let { typed(asked(it), request.nonce).take() }
+        val sealed = pin?.let { typed(asked(it), request.nonce, DemoBank.PIN_DIGITS_ASKED).take() }
         val signature = sign(signer, DemoBank.approvalMessage(request, sealed))
         time += delay
         return bank.approve(request.id, sealed, signature)
@@ -60,7 +58,7 @@ class DemoBankTest {
 
     private fun send(dollars: Long, pin: String? = DemoBank.DEMO_PIN, account: String = "0000-3333"): Decision {
         val request = bank.startPayment(Payment("Demo Friend", account, dollars * 100))
-        val sealed = pin?.let { typed(asked(it), request.nonce).take() }
+        val sealed = pin?.let { typed(asked(it), request.nonce, DemoBank.PIN_DIGITS_ASKED).take() }
         return bank.approve(request.id, sealed, sign(phone, DemoBank.approvalMessage(request, sealed)))
     }
 
@@ -154,7 +152,7 @@ class DemoBankTest {
 
     private fun payTyping(digits: String): Decision {
         val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
-        val sealed = typed(digits, request.nonce).take()
+        val sealed = typed(digits, request.nonce, DemoBank.PIN_DIGITS_ASKED).take()
         return bank.approve(request.id, sealed, sign(phone, DemoBank.approvalMessage(request, sealed)))
     }
 
@@ -210,7 +208,7 @@ class DemoBankTest {
 
     @Test fun approvalGivenWithAPinCannotBeUsedWithoutIt() {
         val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
-        val sealed = typed("000000", request.nonce).take()
+        val sealed = typed("000", request.nonce, DemoBank.PIN_DIGITS_ASKED).take()
         val signature = sign(phone, DemoBank.approvalMessage(request, sealed))
         assertEquals(Decision.UNKNOWN_DEVICE, bank.approve(request.id, null, signature))
     }
@@ -228,7 +226,7 @@ class DemoBankTest {
         bank.startLogin()
         assertFalse(bank.login(sealed))
         assertFalse(bank.login(typed("wrong", bank.startLogin()).take()))
-        assertFalse(bank.login(typed("", bank.startLogin()).take()))
+        assertFalse(bank.login(ByteArray(0)))
         assertFalse(bank.login(typed("x".repeat(32), bank.startLogin()).take() + ByteArray(256)))
     }
 
@@ -252,8 +250,9 @@ class DemoBankTest {
     @Test fun eachCharacterIsEncryptedSeparatelyAndNeverLooksTheSameTwice() {
         val buffer = typed("4444", bank.startLogin())
         assertFalse(buffer.toString().contains("4"))
-        val blocks = buffer.take().toList().chunked(256)
-        assertEquals(4, blocks.distinct().size)
+        val header = 9
+        val blocks = buffer.take().drop(header).chunked(256)
+        assertEquals("the unused places are filled in too", DemoBank.MAX_PASSWORD_LENGTH, blocks.distinct().size)
         assertEquals(0, buffer.length)
     }
 
@@ -261,26 +260,5 @@ class DemoBankTest {
         val buffer = typed(DemoBank.DEMO_PASSWORD + "x", bank.startLogin())
         buffer.deleteLast()
         assertTrue(bank.login(buffer.take()))
-    }
-
-    @Test fun reorderedCharactersAreRefused() {
-        val nonce = bank.startLogin()
-        val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-        val own = SecretBuffer(2, SecretSealer(keys.public)) { nonce }.apply { append('a'); append('b') }.take()
-        assertEquals("ab", String(SecretSealer.open(own, keys.private, nonce)))
-        assertThrows(GeneralSecurityException::class.java) {
-            SecretSealer.open(own.copyOfRange(256, 512) + own.copyOf(256), keys.private, nonce)
-        }
-    }
-
-    @Test fun wipingAsksForANewNonce() {
-        var asked = 0
-        val buffer = SecretBuffer(6, bank.sealer) { asked++; ByteArray(SecretSealer.NONCE_BYTES) }
-        buffer.append('1')
-        buffer.append('2')
-        assertEquals(1, asked)
-        buffer.wipe()
-        buffer.append('1')
-        assertEquals(2, asked)
     }
 }

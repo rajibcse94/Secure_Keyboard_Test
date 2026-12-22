@@ -1,7 +1,8 @@
 package com.example.securekeypad.bank
 
 import com.example.securekeypad.security.DeviceKey
-import com.example.securekeypad.security.SecretSealer
+import io.github.rajibcse94.securekeyboard.BankKey
+import io.github.rajibcse94.securekeyboard.server.SealedSecretOpener
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.security.GeneralSecurityException
@@ -104,9 +105,9 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     var pinPositions: List<Int> = PIN_POSITION_SETS.random(random.asKotlinRandom())
         private set
 
-    val sealer = SecretSealer(bankKeys.public)
+    val publicKey = BankKey(bankKeys.public)
 
-    fun startLogin(): ByteArray = randomBytes(SecretSealer.NONCE_BYTES).also { loginNonce = it }
+    fun startLogin(): ByteArray = randomBytes(SealedSecretOpener.NONCE_BYTES).also { loginNonce = it }
 
     val passwordLoginIsOff get() = loginKey != null
 
@@ -116,7 +117,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     fun login(sealedPassword: ByteArray): Boolean {
         val nonce = takeLoginNonce() ?: return false
         if (isFrozen || passwordLoginIsOff || passwordIsLocked) return false
-        if (matches(sealedPassword, nonce, passwordHash, ::hash)) {
+        if (matches(sealedPassword, nonce, MAX_PASSWORD_LENGTH, passwordHash, ::hash)) {
             wrongPasswords = 0
             return true
         }
@@ -177,7 +178,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
 
     fun startPayment(payment: Payment): PaymentRequest {
         pending.values.removeAll { (_, expiresAt) -> now() > expiresAt }
-        val request = PaymentRequest(UUID.randomUUID().toString(), randomBytes(SecretSealer.NONCE_BYTES), payment)
+        val request = PaymentRequest(UUID.randomUUID().toString(), randomBytes(SealedSecretOpener.NONCE_BYTES), payment)
         pending[request.id] = request to now() + REQUEST_LIFETIME_MS
         return request
     }
@@ -263,7 +264,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     }
 
     private fun isCorrectPin(sealed: ByteArray, nonce: ByteArray) =
-        matches(sealed, nonce, pinAnswers.getValue(pinPositions)) { pinCheck(pinPositions, it) }
+        matches(sealed, nonce, PIN_DIGITS_ASKED, pinAnswers.getValue(pinPositions)) { pinCheck(pinPositions, it) }
 
     private fun pinCheck(positions: List<Int>, digits: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run {
@@ -275,11 +276,12 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     private fun matches(
         sealed: ByteArray,
         nonce: ByteArray,
+        places: Int,
         expected: ByteArray,
         check: (ByteArray) -> ByteArray,
     ): Boolean {
         val secret = try {
-            SecretSealer.open(sealed, bankKeys.private, nonce)
+            SealedSecretOpener.open(sealed, bankKeys.private, nonce, places)
         } catch (_: GeneralSecurityException) {
             return false
         }
@@ -307,6 +309,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         const val DEMO_PASSWORD = "Demo@123"
         const val DEMO_PIN = "482615"
         const val PIN_DIGITS_ASKED = 3
+        const val MAX_PASSWORD_LENGTH = SealedSecretOpener.MAX_CHARACTERS
         const val MAX_WRONG_PINS = 3
         const val MAX_WRONG_PASSWORDS = 5
         const val DAY_MS = 24 * 60 * 60 * 1000L

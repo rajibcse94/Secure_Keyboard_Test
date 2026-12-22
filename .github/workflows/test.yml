@@ -1,0 +1,37 @@
+name: Test
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: ./gradlew --console=plain :bank-server-example:test :securekeyboard:testDebugUnitTest :app:testDebugUnitTest
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test on an iPhone simulator
+        working-directory: ios/SecureKeyboard
+        run: |
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          set -o pipefail
+          xcodebuild test -scheme SecureKeyboard -destination "id=$simulator" -resultBundlePath "$RUNNER_TEMP/result.xcresult" | tee "$RUNNER_TEMP/log.txt" | grep -E "error:|warning:|Test Case|Executed|SEALED_ON_IOS|TEST"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-pictures
+          path: ${{ runner.temp }}/pictures

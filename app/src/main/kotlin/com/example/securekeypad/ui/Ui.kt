@@ -23,8 +23,6 @@ object Palette {
     val ACCENT = Color.parseColor("#0B6E4F")
     val ON_ACCENT = Color.WHITE
     val PANEL = Color.parseColor("#EFF5F2")
-    val KEY = Color.parseColor("#E9EDEB")
-    val KEY_SPECIAL = Color.parseColor("#D3DBD7")
     val DANGER = Color.parseColor("#A32020")
 }
 

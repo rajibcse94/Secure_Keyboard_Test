@@ -33,8 +33,9 @@ import com.example.securekeypad.bank.HeldPayment
 import com.example.securekeypad.bank.Payment
 import com.example.securekeypad.bank.PaymentRequest
 import com.example.securekeypad.security.DeviceKey
-import com.example.securekeypad.security.ScreenGuard
-import com.example.securekeypad.security.SecretSealer
+import io.github.rajibcse94.securekeyboard.Risk
+import io.github.rajibcse94.securekeyboard.ScreenGuard
+import io.github.rajibcse94.securekeyboard.SecureKeyboardView
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.security.PublicKey
@@ -45,7 +46,7 @@ import java.util.Date
 /** Login, home, payment, PIN, approval and result. All data is fake. */
 class MainActivity : Activity() {
     private var bank = DemoBank()
-    private val guard = ScreenGuard(this, ::onRiskChanged)
+    private val guard = ScreenGuard(this, onRiskChanged = ::onRiskChanged)
     private val paymentKey by lazy { DeviceKey(this, DeviceKey.PAYMENT) }
     private val loginKey by lazy { DeviceKey(this, DeviceKey.LOGIN) }
     private var goBack: () -> Unit = ::finish
@@ -56,7 +57,7 @@ class MainActivity : Activity() {
     private var approval: CancellationSignal? = null
 
     /** What must not be happening while the current screen takes a secret or an approval. */
-    private var currentRisks: () -> List<String> = guard::risks
+    private var currentRisks: () -> List<String> = ::ordinaryRisks
     private var loggedIn = false
     private val idleTimer = Handler(Looper.getMainLooper())
 
@@ -113,6 +114,11 @@ class MainActivity : Activity() {
         }, wait.toLong())
     }
 
+    private fun ordinaryRisks() = guard.risks().map { it.message }
+
+    /** A scammer often stays on the phone while the customer pays, so payments wait until the call ends. */
+    private fun paymentRisks() = guard.risks(checkCalls = true).map { it.message }
+
     private fun onRiskChanged() {
         if (closeKeypad == null && approval == null) return
         val risks = currentRisks
@@ -162,7 +168,7 @@ class MainActivity : Activity() {
     private fun show(back: () -> Unit, build: Page.() -> Unit) {
         closeKeypad = null
         goBack = back
-        currentRisks = guard::risks
+        currentRisks = ::ordinaryRisks
         val page = Page(this)
         page.refuseTouch = ::refuseTouch
         page.refuseKey = ::refuseKey
@@ -214,8 +220,8 @@ class MainActivity : Activity() {
             heading = "Password",
             detail = "Type ${DemoBank.DEMO_PASSWORD}. Every key is in a new place. What you type stays hidden.",
             error = error,
-            mode = SecureKeypadView.Mode.PASSWORD,
-            lengths = 1..SecretSealer.MAX_CHARACTERS,
+            mode = SecureKeyboardView.Mode.PASSWORD,
+            lengths = 1..DemoBank.MAX_PASSWORD_LENGTH,
             back = ::showWelcome,
             newNonce = bank::startLogin,
         ) { sealedPassword ->
@@ -359,11 +365,11 @@ class MainActivity : Activity() {
         }
 
         fun withPin(primary: Boolean) = button("Continue with PIN", primary) {
-            checkedPayment()?.let { ifSafe(::showPaymentForm, guard::paymentRisks) { showPin(it) } }
+            checkedPayment()?.let { ifSafe(::showPaymentForm, ::paymentRisks) { showPin(it) } }
         }
 
         fun withoutPin(primary: Boolean) = button("Continue without typing a PIN", primary) {
-            checkedPayment()?.let { ifSafe(::showPaymentForm, guard::paymentRisks) { payWithoutPin(it) } }
+            checkedPayment()?.let { ifSafe(::showPaymentForm, ::paymentRisks) { payWithoutPin(it) } }
         }
         if (screenReaderCannotUseKeypad()) {
             body("Your screen reader cannot use the PIN keypad on this Android version. Pay without a PIN instead.")
@@ -398,12 +404,12 @@ class MainActivity : Activity() {
             detail = "${formatMoney(payment.amountCents)} to ${payment.recipient}\n" +
                 "Type only the ${ordinals(positions)} digits of ${DemoBank.DEMO_PIN}. The keys move after every digit.",
             error = error,
-            mode = SecureKeypadView.Mode.PIN,
+            mode = SecureKeyboardView.Mode.PIN,
             lengths = positions.size..positions.size,
             back = ::showPaymentForm,
             newNonce = { bank.startPayment(payment).also { request = it }.nonce },
         ) { sealedPin -> requestApproval(request, sealedPin) }
-        currentRisks = guard::paymentRisks
+        currentRisks = ::paymentRisks
     }
 
     private fun payWithoutPin(payment: Payment) {
@@ -419,7 +425,7 @@ class MainActivity : Activity() {
             panel("To", "${payment.recipient}\n${payment.account}")
             body("Use your fingerprint or face to approve exactly this payment.")
         }
-        currentRisks = guard::paymentRisks
+        currentRisks = ::paymentRisks
         askForBiometrics(
             BiometricPrompt.Builder(this)
                 .setTitle("Pay ${formatMoney(payment.amountCents)}")
@@ -584,7 +590,7 @@ class MainActivity : Activity() {
         panel("Move the PIN keys after every digit", if (screenReaderIsOn()) "Off while a screen reader is on" else "On")
         panel("Ask for only ${DemoBank.PIN_DIGITS_ASKED} digits of the PIN", "On")
         panel("Shuffle the password letters", "On")
-        panel("Erase a half-typed PIN after ${SecureKeypadView.Mode.PIN.timeLimitMs / 1000} seconds", "On")
+        panel("Erase a half-typed PIN after ${SecureKeyboardView.Mode.PIN.timeLimitMs / 1000} seconds", "On")
         panel("Ignore taps and key presses made by software", "On")
         panel("Log out when you leave or stop using the app", "On")
         panel(
@@ -595,7 +601,7 @@ class MainActivity : Activity() {
         panel("Hide screens from spying accessibility apps", since(Build.VERSION_CODES.UPSIDE_DOWN_CAKE, "Android 14"))
         panel("Notice screen recording and pause", since(Build.VERSION_CODES.VANILLA_ICE_CREAM, "Android 15"))
         panel("Payment key in secure hardware", secureHardwareStatus())
-        val risks = guard.paymentRisks()
+        val risks = paymentRisks()
         panel(
             "Warning signs right now",
             if (risks.isEmpty()) "None found" else risks.joinToString("\n"),
@@ -613,7 +619,7 @@ class MainActivity : Activity() {
 
     // Shared by the password and PIN screens
 
-    private fun ifSafe(retry: () -> Unit, risks: () -> List<String> = guard::risks, open: () -> Unit) {
+    private fun ifSafe(retry: () -> Unit, risks: () -> List<String> = ::ordinaryRisks, open: () -> Unit) {
         if (risks().isEmpty()) open() else showPaused(retry, risks)
     }
 
@@ -636,7 +642,7 @@ class MainActivity : Activity() {
         heading: String,
         detail: String,
         error: String?,
-        mode: SecureKeypadView.Mode,
+        mode: SecureKeyboardView.Mode,
         lengths: IntRange,
         back: () -> Unit,
         newNonce: () -> ByteArray,
@@ -648,31 +654,34 @@ class MainActivity : Activity() {
         message.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         val dots = add(label("", 30f).apply { gravity = Gravity.CENTER }, 12)
         fun showLength(length: Int) {
-            val empty = if (mode == SecureKeypadView.Mode.PIN) lengths.last - length else 0
+            val empty = if (mode == SecureKeyboardView.Mode.PIN) lengths.last - length else 0
             dots.text = "●".repeat(length) + "○".repeat(empty)
             dots.contentDescription = "$length characters entered"
         }
-        lateinit var keypad: SecureKeypadView
-        keypad = SecureKeypadView(
-            context,
-            mode,
-            lengths.last,
-            bank.sealer,
-            newNonce,
-            onLengthChanged = { length ->
+        lateinit var keypad: SecureKeyboardView
+        val listener = object : SecureKeyboardView.Listener {
+            override fun onLengthChanged(length: Int) {
                 if (length > 0) message.text = ""
                 showLength(length)
-            },
-            onDone = {
+            }
+
+            override fun onDone() {
                 if (keypad.length in lengths) {
                     onSubmit(keypad.take())
                 } else {
                     message.text = if (lengths.first == 1) "Type your password first." else "Type all ${lengths.first} digits."
                 }
-            },
-            onCoveredTouch = { stopTypingBecause("Another app is covering the screen.") },
-            onTimeUp = { message.text = "Time ran out, so what you typed was erased. Start again." },
-        )
+            }
+
+            override fun onStopped(risks: List<Risk>) {
+                if (closeKeypad != null) stopForRisk(currentRisks, risks.map { it.message })
+            }
+
+            override fun onTimeUp() {
+                message.text = "Time ran out, so what you typed was erased. Start again."
+            }
+        }
+        keypad = SecureKeyboardView(context, mode, lengths.last, bank.publicKey, newNonce, listener)
         showLength(0)
         add(keypad, 16)
         closeKeypad = {

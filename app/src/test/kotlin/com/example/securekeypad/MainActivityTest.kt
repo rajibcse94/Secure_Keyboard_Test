@@ -1,5 +1,9 @@
 package com.example.securekeypad
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.ResolveInfo
+import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
@@ -19,7 +23,7 @@ import android.widget.TextView
 import com.example.securekeypad.bank.DemoBank
 import com.example.securekeypad.ui.MainActivity
 import com.example.securekeypad.ui.Page
-import com.example.securekeypad.ui.SecureKeypadView
+import io.github.rajibcse94.securekeyboard.SecureKeyboardView
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 34, 36], shadows = [FakeBiometricPrompt::class, FakeBiometricManager::class])
@@ -63,7 +68,7 @@ class MainActivityTest {
 
     private fun tap(text: String) = assertTrue(checkNotNull(find(text)) { "No \"$text\" on screen" }.performClick())
 
-    private fun keypad() = views().filterIsInstance<SecureKeypadView>().single()
+    private fun keypad() = views().filterIsInstance<SecureKeyboardView>().single()
 
     private fun touch(flags: Int, deviceId: Int = 3, on: View = keypad()): Boolean {
         val time = SystemClock.uptimeMillis()
@@ -132,10 +137,23 @@ class MainActivityTest {
 
     private fun page() = views().filterIsInstance<Page>().single()
 
+    /** A screen reader that came with the phone. */
+    private fun turnOnTalkBack() {
+        val talkBack = AccessibilityServiceInfo()
+        ReflectionHelpers.setField(talkBack, "mResolveInfo", ResolveInfo().apply {
+            serviceInfo = ServiceInfo().apply { applicationInfo = ApplicationInfo().apply { flags = ApplicationInfo.FLAG_SYSTEM } }
+        })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val isTool = ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+            ReflectionHelpers.callInstanceMethod<Unit>(talkBack, "setAccessibilityTool", isTool)
+        }
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setEnabledAccessibilityServiceList(listOf(talkBack))
+    }
+
     @Test fun tapsMadeBySoftwareAreIgnoredUnlessAScreenReaderIsOn() {
         assertTrue(touch(0, on = page()))
         for (softwareDevice in -2..0) assertFalse(touch(0, softwareDevice, page()))
-        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        turnOnTalkBack()
         assertTrue(touch(0, -2, page()))
     }
 

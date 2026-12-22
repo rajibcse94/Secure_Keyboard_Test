@@ -1,8 +1,8 @@
-package com.example.securekeypad.ui
+package io.github.rajibcse94.securekeyboard
 
 import java.util.Random
 
-sealed interface Key {
+internal sealed interface Key {
     data class Character(val char: Char) : Key
     data object Delete : Key
     data object Done : Key
@@ -11,7 +11,7 @@ sealed interface Key {
 }
 
 /** Which key goes where. Digits, letters and symbols are all shuffled. */
-object KeyLayout {
+internal object KeyLayout {
     fun pin(random: Random): List<List<Key>> {
         val digits = shuffledDigits(random)
         return digits.take(9).chunked(3) + listOf(listOf(Key.Delete, digits[9], Key.Done))
@@ -33,10 +33,10 @@ object KeyLayout {
 }
 
 /**
- * Where each character sits on the password keyboard. One set of places is kept for a whole
- * password, so a key can be found again after switching between small, capital and symbol keys.
+ * Where each character sits on the password keyboard. One set of places is normally kept for
+ * a whole password, so a key can be found again after switching between small, capital and symbol keys.
  */
-class PasswordPlaces(random: Random) {
+internal class PasswordPlaces(random: Random) {
     val digits = shuffle("0123456789", random)
     val letterRows = rows(shuffle("abcdefghijklmnopqrstuvwxyz", random), 10, 9)
     val symbolRows = rows(shuffle("@#$%&*-+=!?/:;'\"().,_~^[]", random), 9, 9)
