@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app can translate or reword these by defining strings with the same names. -->
+<resources>
+    <string name="securekeyboard_space">space</string>
+    <string name="securekeyboard_ok">OK</string>
+    <string name="securekeyboard_delete">Delete</string>
+    <string name="securekeyboard_upper_case">Upper case</string>
+    <string name="securekeyboard_lower_case">Lower case</string>
+    <string name="securekeyboard_letters">Letters</string>
+    <string name="securekeyboard_symbols">Symbols</string>
+
+    <string name="securekeyboard_risk_recorded">The screen is being recorded or shared.</string>
+    <string name="securekeyboard_risk_other_display">The screen is being shown on another display.</string>
+    <string name="securekeyboard_risk_usb_debugging">USB debugging is on, so a computer could control this phone. Turn it off in Developer options.</string>
+    <string name="securekeyboard_risk_taps_shown">The phone is set to show where you tap. Turn off \"Show taps\" and \"Pointer location\" in Developer options.</string>
+    <string name="securekeyboard_risk_spying_app">\"%1$s\" is allowed to read and control the screen.</string>
+    <string name="securekeyboard_risk_unknown_app">An unknown app</string>
+    <string name="securekeyboard_risk_covered">Another app is covering the screen.</string>
+    <string name="securekeyboard_risk_software_input">Something pressed a key without touching the screen. This phone may be controlled by someone else.</string>
+    <string name="securekeyboard_risk_call">You are on a call. A real bank never asks you to pay or move money during a call.</string>
+</resources>

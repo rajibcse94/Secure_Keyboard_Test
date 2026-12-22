@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "secure-keypad-demo"
-include(":app")
+include(":app", ":securekeyboard", ":bank-server-example")
