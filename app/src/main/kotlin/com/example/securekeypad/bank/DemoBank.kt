@@ -12,8 +12,11 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.util.UUID
+import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.random.asKotlinRandom
 
 data class Payment(val recipient: String, val account: String, val amountCents: Long)
 
@@ -47,7 +50,17 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     private val bankKeys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     private val salt = randomBytes(16)
     private val passwordHash = hash(DEMO_PASSWORD.toByteArray())
-    private val pinHash = hash(DEMO_PIN.toByteArray())
+
+    /** In a real bank this key would never leave its secure hardware (an HSM). */
+    private val pinCheckKey = SecretKeySpec(randomBytes(32), "HmacSHA256")
+
+    /**
+     * The expected answer for every set of digits the bank can ask for, so the PIN itself is not kept.
+     * The secret key matters: without it, answers this short could be guessed from the stored values.
+     */
+    private val pinAnswers: Map<List<Int>, ByteArray> = PIN_POSITION_SETS.associateWith { positions ->
+        pinCheck(positions, ByteArray(positions.size) { DEMO_PIN[positions[it] - 1].code.toByte() })
+    }
     private val pending = mutableMapOf<String, Pair<PaymentRequest, Long>>()
     private var loginNonce: ByteArray? = null
     private var deviceKey: PublicKey? = null
@@ -84,6 +97,13 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     var isFrozen = false
         private set
 
+    /**
+     * Which PIN digits to ask for next, counted from 1. They change only after a correct answer.
+     * Otherwise a hacker who saw some digits could start again until the bank asks for those.
+     */
+    var pinPositions: List<Int> = PIN_POSITION_SETS.random(random.asKotlinRandom())
+        private set
+
     val sealer = SecretSealer(bankKeys.public)
 
     fun startLogin(): ByteArray = randomBytes(SecretSealer.NONCE_BYTES).also { loginNonce = it }
@@ -96,7 +116,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     fun login(sealedPassword: ByteArray): Boolean {
         val nonce = takeLoginNonce() ?: return false
         if (isFrozen || passwordLoginIsOff || passwordIsLocked) return false
-        if (matches(sealedPassword, nonce, passwordHash)) {
+        if (matches(sealedPassword, nonce, passwordHash, ::hash)) {
             wrongPasswords = 0
             return true
         }
@@ -165,7 +185,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     /**
      * Checks the phone's signature first, so a stranger cannot even use up PIN attempts.
      *
-     * [sealedPin] is null when the customer approves without a PIN. The signature covers that choice,
+     * [sealedPin] holds the PIN digits at [pinPositions]. It is null when the customer approves without a PIN. The signature covers that choice,
      * so an approval that was given with a PIN cannot be passed off as one without.
      */
     fun approve(requestId: String, sealedPin: ByteArray?, signature: ByteArray): Decision {
@@ -176,12 +196,13 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         if (!isSignedBy(deviceKey, approvalMessage(request, sealedPin), signature)) return Decision.UNKNOWN_DEVICE
         if (wrongPins >= MAX_WRONG_PINS) return Decision.LOCKED
         if (sealedPin == null) return sendOrHold(request, withPin = false)
-        if (!matches(sealedPin, request.nonce, pinHash)) {
+        if (!isCorrectPin(sealedPin, request.nonce)) {
             wrongPins++
             alertLog += "Wrong PIN typed"
             return if (wrongPins >= MAX_WRONG_PINS) Decision.LOCKED else Decision.WRONG_PIN
         }
         wrongPins = 0
+        pinPositions = (PIN_POSITION_SETS - listOf(pinPositions)).random(random.asKotlinRandom())
         return sendOrHold(request, withPin = true)
     }
 
@@ -241,14 +262,29 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         }
     }
 
-    private fun matches(sealed: ByteArray, nonce: ByteArray, expectedHash: ByteArray): Boolean {
+    private fun isCorrectPin(sealed: ByteArray, nonce: ByteArray) =
+        matches(sealed, nonce, pinAnswers.getValue(pinPositions)) { pinCheck(pinPositions, it) }
+
+    private fun pinCheck(positions: List<Int>, digits: ByteArray): ByteArray =
+        Mac.getInstance("HmacSHA256").run {
+            init(pinCheckKey)
+            positions.forEach { update(it.toByte()) }
+            doFinal(digits)
+        }
+
+    private fun matches(
+        sealed: ByteArray,
+        nonce: ByteArray,
+        expected: ByteArray,
+        check: (ByteArray) -> ByteArray,
+    ): Boolean {
         val secret = try {
             SecretSealer.open(sealed, bankKeys.private, nonce)
         } catch (_: GeneralSecurityException) {
             return false
         }
         try {
-            return MessageDigest.isEqual(hash(secret), expectedHash)
+            return MessageDigest.isEqual(check(secret), expected)
         } finally {
             secret.fill(0)
         }
@@ -270,6 +306,7 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     companion object {
         const val DEMO_PASSWORD = "Demo@123"
         const val DEMO_PIN = "482615"
+        const val PIN_DIGITS_ASKED = 3
         const val MAX_WRONG_PINS = 3
         const val MAX_WRONG_PASSWORDS = 5
         const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -278,6 +315,11 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         /** The most that can leave at once, per day, when anything about a payment is unusual. */
         const val INSTANT_LIMIT_CENTS = 300_00L
         const val REQUEST_LIFETIME_MS = 2 * 60 * 1000L
+
+        /** Every way to pick three different digits of the PIN, in order. */
+        private val PIN_POSITION_SETS: List<List<Int>> = DEMO_PIN.indices.map { it + 1 }.let { all ->
+            all.flatMap { a -> all.filter { it > a }.flatMap { b -> all.filter { it > b }.map { c -> listOf(a, b, c) } } }
+        }
 
         /** What the phone signs to log in. The label stops it being used as a payment approval. */
         fun loginMessage(nonce: ByteArray): ByteArray = "login-v1".toByteArray() + nonce

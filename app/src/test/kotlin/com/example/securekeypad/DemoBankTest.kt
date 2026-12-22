@@ -31,10 +31,13 @@ class DemoBankTest {
         sign()
     }
 
+    /** The digits of [pin] the bank asks for now. */
+    private fun asked(pin: String) = bank.pinPositions.map { pin[it - 1] }.joinToString("")
+
     /** A null [pin] approves without one. */
     private fun pay(pin: String?, signer: KeyPair = phone, delay: Long = 0): Decision {
         val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
-        val sealed = pin?.let { typed(it, request.nonce).take() }
+        val sealed = pin?.let { typed(asked(it), request.nonce).take() }
         val signature = sign(signer, DemoBank.approvalMessage(request, sealed))
         time += delay
         return bank.approve(request.id, sealed, signature)
@@ -57,7 +60,7 @@ class DemoBankTest {
 
     private fun send(dollars: Long, pin: String? = DemoBank.DEMO_PIN, account: String = "0000-3333"): Decision {
         val request = bank.startPayment(Payment("Demo Friend", account, dollars * 100))
-        val sealed = pin?.let { typed(it, request.nonce).take() }
+        val sealed = pin?.let { typed(asked(it), request.nonce).take() }
         return bank.approve(request.id, sealed, sign(phone, DemoBank.approvalMessage(request, sealed)))
     }
 
@@ -149,6 +152,47 @@ class DemoBankTest {
         assertFalse(bank.loginWithPhone(sign(other, DemoBank.loginMessage(bank.startLogin()))))
     }
 
+    private fun payTyping(digits: String): Decision {
+        val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
+        val sealed = typed(digits, request.nonce).take()
+        return bank.approve(request.id, sealed, sign(phone, DemoBank.approvalMessage(request, sealed)))
+    }
+
+    @Test fun bankAsksForThreeDifferentDigitsAndEveryDigitGetsItsTurn() {
+        val used = mutableSetOf<Int>()
+        repeat(60) {
+            val positions = bank.pinPositions
+            assertEquals(3, positions.distinct().size)
+            assertEquals(positions.sorted(), positions)
+            used += positions
+            assertEquals(Decision.APPROVED, pay(DemoBank.DEMO_PIN))
+            assertFalse("never the same digits twice in a row", positions == bank.pinPositions)
+            time += DemoBank.DAY_MS
+        }
+        assertEquals((1..6).toSet(), used)
+    }
+
+    @Test fun digitsAskedForStayTheSameUntilTheyAreRight() {
+        val positions = bank.pinPositions
+        repeat(30) { bank.startPayment(Payment("Demo Friend", "0000-3333", 100)) }
+        assertEquals(positions, bank.pinPositions)
+        assertEquals(Decision.WRONG_PIN, pay("000000"))
+        assertEquals(positions, bank.pinPositions)
+        assertEquals(Decision.APPROVED, pay(null))
+        assertEquals("paying without a PIN does not change them", positions, bank.pinPositions)
+    }
+
+    @Test fun digitsSeenOnceDoNotWorkForTheNextPayment() {
+        val seen = asked(DemoBank.DEMO_PIN)
+        assertEquals(Decision.APPROVED, payTyping(seen))
+        assertEquals(Decision.WRONG_PIN, payTyping(seen))
+    }
+
+    @Test fun wholePinOrTooFewDigitsAreRefused() {
+        assertEquals(Decision.WRONG_PIN, payTyping(DemoBank.DEMO_PIN))
+        assertEquals(Decision.WRONG_PIN, payTyping(asked(DemoBank.DEMO_PIN).dropLast(1)))
+    }
+
     @Test fun oldRequestExpires() =
         assertEquals(Decision.EXPIRED_OR_USED, pay(DemoBank.DEMO_PIN, delay = DemoBank.REQUEST_LIFETIME_MS + 1))
 
@@ -173,7 +217,7 @@ class DemoBankTest {
 
     @Test fun simulatedAttacksAreAllBlocked() {
         val results = AttackSimulator.run()
-        assertEquals(11, results.size)
+        assertEquals(13, results.size)
         results.forEach { assertNotNull(it.attack, it.blockedBecause) }
     }
 

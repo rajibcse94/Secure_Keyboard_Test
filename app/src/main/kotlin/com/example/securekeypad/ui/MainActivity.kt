@@ -17,7 +17,9 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.EditText
 import android.widget.RadioButton
@@ -32,6 +34,7 @@ import com.example.securekeypad.bank.Payment
 import com.example.securekeypad.bank.PaymentRequest
 import com.example.securekeypad.security.DeviceKey
 import com.example.securekeypad.security.ScreenGuard
+import com.example.securekeypad.security.SecretSealer
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.security.PublicKey
@@ -49,6 +52,7 @@ class MainActivity : Activity() {
 
     /** Set while a secret is being typed. Leaving the app or a new risk runs it. */
     private var closeKeypad: (() -> Unit)? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var approval: CancellationSignal? = null
 
     /** What must not be happening while the current screen takes a secret or an approval. */
@@ -89,6 +93,12 @@ class MainActivity : Activity() {
         restartIdleTimer()
     }
 
+    /** The notification panel or another app's window may have opened on top, so start again. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) closeKeypad?.invoke()
+    }
+
     /** Logs out a phone that was put down. People who asked Android for more time get it. */
     private fun restartIdleTimer() {
         idleTimer.removeCallbacksAndMessages(null)
@@ -106,10 +116,22 @@ class MainActivity : Activity() {
     private fun onRiskChanged() {
         if (closeKeypad == null && approval == null) return
         val risks = currentRisks
-        if (risks().isEmpty()) return
+        if (risks().isNotEmpty()) stopForRisk(risks)
+    }
+
+    /** Erases what was typed and leaves the keypad or the fingerprint request. */
+    private fun stopForRisk(risks: () -> List<String>, found: List<String> = risks()) {
         dropApproval()
         closeKeypad?.invoke()
-        showPaused(if (loggedIn) ::showHome else ::showWelcome, risks)
+        showPaused(if (loggedIn) ::showHome else ::showWelcome, risks, found)
+    }
+
+    /** For something that was only noticed because of one tap or key press. */
+    private fun stopTypingBecause(found: String) {
+        val close = closeKeypad ?: return
+        close()
+        // Android is still delivering the tap, so change the screen only after that.
+        mainHandler.post { if (closeKeypad === close) stopForRisk(currentRisks, listOf(found)) }
     }
 
     /** Cancels a fingerprint request and ignores any answer that still arrives. */
@@ -120,11 +142,21 @@ class MainActivity : Activity() {
     }
 
     private fun refuseTouch(event: MotionEvent): Boolean {
-        if (!guard.isRemoteTouch(event)) return false
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            Toast.makeText(this, "Ignored a tap that did not come from the screen.", Toast.LENGTH_SHORT).show()
-        }
+        if (!guard.isMadeBySoftware(event)) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onSoftwareInput()
         return true
+    }
+
+    private fun refuseKey(event: KeyEvent): Boolean {
+        // Android itself sends the Back key for its on-screen button. Going back only ever erases typing.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || !guard.isMadeBySoftware(event)) return false
+        if (event.action == KeyEvent.ACTION_DOWN) onSoftwareInput()
+        return true
+    }
+
+    private fun onSoftwareInput() {
+        Toast.makeText(this, "Ignored a tap that did not come from the screen.", Toast.LENGTH_SHORT).show()
+        stopTypingBecause("Something pressed a key without touching the screen. This phone may be controlled by someone else.")
     }
 
     private fun show(back: () -> Unit, build: Page.() -> Unit) {
@@ -133,6 +165,7 @@ class MainActivity : Activity() {
         currentRisks = guard::risks
         val page = Page(this)
         page.refuseTouch = ::refuseTouch
+        page.refuseKey = ::refuseKey
         page.hideFromSpyingApps()
         setContentView(page.apply(build))
     }
@@ -179,10 +212,10 @@ class MainActivity : Activity() {
     private fun showPasswordLogin(error: String? = null) {
         secretScreen(
             heading = "Password",
-            detail = "Type ${DemoBank.DEMO_PASSWORD}. Every character stays hidden, including the last one.",
+            detail = "Type ${DemoBank.DEMO_PASSWORD}. Every key is in a new place. What you type stays hidden.",
             error = error,
             mode = SecureKeypadView.Mode.PASSWORD,
-            minLength = 1,
+            lengths = 1..SecretSealer.MAX_CHARACTERS,
             back = ::showWelcome,
             newNonce = bank::startLogin,
         ) { sealedPassword ->
@@ -296,7 +329,7 @@ class MainActivity : Activity() {
         body("Recipient")
         val choices = RECIPIENTS.map { (name, account) ->
             RadioButton(context).apply {
-                id = android.view.View.generateViewId()
+                id = View.generateViewId()
                 text = "$name  ·  $account"
                 textSize = 17f
                 minHeight = dp(48)
@@ -345,20 +378,28 @@ class MainActivity : Activity() {
     /** Before Android 14 the keypad is hidden from every accessibility service, TalkBack included. */
     private fun screenReaderCannotUseKeypad() =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+            screenReaderIsOn()
+
+    private fun screenReaderIsOn() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+
+    private fun ordinals(positions: List<Int>): String {
+        val names = positions.map { listOf("1st", "2nd", "3rd", "4th", "5th", "6th")[it - 1] }
+        return names.dropLast(1).joinToString() + " and " + names.last()
+    }
 
     // PIN and approval
 
     private fun showPin(payment: Payment, error: String? = null) {
         if (!hasBiometrics(back = ::showHome)) return
         lateinit var request: PaymentRequest
+        val positions = bank.pinPositions
         secretScreen(
             heading = "Payment PIN",
-            detail = "${formatMoney(payment.amountCents)} to ${payment.recipient}\nType ${DemoBank.DEMO_PIN}. " +
-                "The digits move every time.",
+            detail = "${formatMoney(payment.amountCents)} to ${payment.recipient}\n" +
+                "Type only the ${ordinals(positions)} digits of ${DemoBank.DEMO_PIN}. The keys move after every digit.",
             error = error,
             mode = SecureKeypadView.Mode.PIN,
-            minLength = SecureKeypadView.Mode.PIN.maxLength,
+            lengths = positions.size..positions.size,
             back = ::showPaymentForm,
             newNonce = { bank.startPayment(payment).also { request = it }.nonce },
         ) { sealedPin -> requestApproval(request, sealedPin) }
@@ -371,7 +412,6 @@ class MainActivity : Activity() {
 
     private fun requestApproval(request: PaymentRequest, sealedPin: ByteArray?) {
         val (publicKey, signature) = unlockable(paymentKey, "payment key", ::showNotApproved) ?: return
-        bank.registerDevice(publicKey)
         val payment = request.payment
         show(back = { approval?.cancel() }) {
             title("Approve this payment")
@@ -390,7 +430,10 @@ class MainActivity : Activity() {
             ::showNotApproved,
         ) { unlocked ->
             unlocked.update(DemoBank.approvalMessage(request, sealedPin))
-            showDecision(payment, bank.approve(request.id, sealedPin, unlocked.sign()), sealedPin)
+            val signed = unlocked.sign()
+            // Only a phone whose owner just used a fingerprint or face may become the registered one.
+            bank.registerDevice(publicKey)
+            showDecision(payment, bank.approve(request.id, sealedPin, signed), sealedPin)
         }
     }
 
@@ -538,7 +581,11 @@ class MainActivity : Activity() {
         panel("Block screenshots and recording", "On")
         panel("Own keypad, no key highlight", "On")
         panel("Encrypt each character as it is typed", "On")
-        panel("Ignore taps made by software", "On")
+        panel("Move the PIN keys after every digit", if (screenReaderIsOn()) "Off while a screen reader is on" else "On")
+        panel("Ask for only ${DemoBank.PIN_DIGITS_ASKED} digits of the PIN", "On")
+        panel("Shuffle the password letters", "On")
+        panel("Erase a half-typed PIN after ${SecureKeypadView.Mode.PIN.timeLimitMs / 1000} seconds", "On")
+        panel("Ignore taps and key presses made by software", "On")
         panel("Log out when you leave or stop using the app", "On")
         panel(
             "App closed to debuggers",
@@ -570,10 +617,14 @@ class MainActivity : Activity() {
         if (risks().isEmpty()) open() else showPaused(retry, risks)
     }
 
-    private fun showPaused(retry: () -> Unit, risks: () -> List<String>): Unit = show(back = ::showWelcome) {
+    private fun showPaused(
+        retry: () -> Unit,
+        risks: () -> List<String>,
+        found: List<String> = risks(),
+    ): Unit = show(back = ::showWelcome) {
         title("Paused to protect you")
         body("Someone may be watching, controlling this phone or misleading you, so the app stopped here.", Palette.TEXT)
-        risks().forEach { panel("Found", it, Palette.DANGER) }
+        found.forEach { panel("Found", it, Palette.DANGER) }
         body(
             "End the call, stop screen sharing, or turn the app off in Settings, Accessibility. " +
                 "A real bank would also contact you another way.",
@@ -586,7 +637,7 @@ class MainActivity : Activity() {
         detail: String,
         error: String?,
         mode: SecureKeypadView.Mode,
-        minLength: Int,
+        lengths: IntRange,
         back: () -> Unit,
         newNonce: () -> ByteArray,
         onSubmit: (ByteArray) -> Unit,
@@ -594,9 +645,10 @@ class MainActivity : Activity() {
         title(heading)
         body(detail)
         val message = body(error.orEmpty(), Palette.DANGER)
+        message.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         val dots = add(label("", 30f).apply { gravity = Gravity.CENTER }, 12)
         fun showLength(length: Int) {
-            val empty = if (mode == SecureKeypadView.Mode.PIN) mode.maxLength - length else 0
+            val empty = if (mode == SecureKeypadView.Mode.PIN) lengths.last - length else 0
             dots.text = "●".repeat(length) + "○".repeat(empty)
             dots.contentDescription = "$length characters entered"
         }
@@ -604,17 +656,29 @@ class MainActivity : Activity() {
         keypad = SecureKeypadView(
             context,
             mode,
+            lengths.last,
             bank.sealer,
             newNonce,
-            onLengthChanged = ::showLength,
-            onDone = {
-                if (keypad.length < minLength) message.text = "Enter all $minLength digits." else onSubmit(keypad.take())
+            onLengthChanged = { length ->
+                if (length > 0) message.text = ""
+                showLength(length)
             },
-            onCoveredTouch = { message.text = "Something is covering the screen. Close it to continue." },
+            onDone = {
+                if (keypad.length in lengths) {
+                    onSubmit(keypad.take())
+                } else {
+                    message.text = if (lengths.first == 1) "Type your password first." else "Type all ${lengths.first} digits."
+                }
+            },
+            onCoveredTouch = { stopTypingBecause("Another app is covering the screen.") },
+            onTimeUp = { message.text = "Time ran out, so what you typed was erased. Start again." },
         )
         showLength(0)
         add(keypad, 16)
-        closeKeypad = keypad::reset
+        closeKeypad = {
+            if (keypad.length > 0) message.text = "What you typed was erased. Start again."
+            keypad.reset()
+        }
     }
 
     companion object {

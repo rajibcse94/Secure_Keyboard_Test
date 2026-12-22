@@ -5,12 +5,14 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -33,6 +35,9 @@ fun View.dp(value: Int) = context.dp(value)
 class Page(context: Context) : ScrollView(context) {
     /** Return true to ignore a touch anywhere on the page. */
     var refuseTouch: (MotionEvent) -> Boolean = { false }
+
+    /** Return true to ignore a key press. Never asked about typing in a normal text box. */
+    var refuseKey: (KeyEvent) -> Boolean = { false }
 
     val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -59,6 +64,10 @@ class Page(context: Context) : ScrollView(context) {
 
     override fun onFilterTouchEventForSecurity(event: MotionEvent) =
         !refuseTouch(event) && super.onFilterTouchEventForSecurity(event)
+
+    /** Buttons and keypad keys can be pressed with Enter or a remote control's keys, not only by touch. */
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        (findFocus() !is EditText && refuseKey(event)) || super.dispatchKeyEvent(event)
 
     fun <T : View> add(view: T, topMargin: Int = 0): T {
         column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {

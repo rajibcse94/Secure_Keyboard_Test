@@ -30,8 +30,12 @@ import org.robolectric.annotation.Implements
 object FakeKeyStore {
     val keys = mutableMapOf<String, KeyPair>()
 
+    /** What the app asked of the secure hardware for each key. */
+    val specs = mutableMapOf<String, KeyGenParameterSpec>()
+
     fun install() {
         keys.clear()
+        specs.clear()
         Security.removeProvider(NAME)
         Security.addProvider(FakeProvider())
     }
@@ -52,7 +56,7 @@ object FakeKeyStore {
         override fun initialize(keysize: Int, random: SecureRandom?) = throw UnsupportedOperationException()
 
         override fun initialize(params: AlgorithmParameterSpec, random: SecureRandom?) {
-            check((params as KeyGenParameterSpec).isUserAuthenticationRequired)
+            specs[(params as KeyGenParameterSpec).keystoreAlias] = params
             alias = params.keystoreAlias
         }
 
