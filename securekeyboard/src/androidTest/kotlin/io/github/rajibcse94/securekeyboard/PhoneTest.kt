@@ -72,10 +72,11 @@ class PhoneTest {
     @Test fun aScreenshotIsBlack() {
         val place = IntArray(2)
         instrumentation.runOnMainSync { activity.keyboard.getLocationOnScreen(place) }
-        val picture = automation.takeScreenshot() ?: return // Some Android versions refuse to take one at all.
-        for (y in 0 until activity.keyboard.height step 10) {
-            for (x in 0 until activity.keyboard.width step 10) {
-                assertEquals(Color.BLACK, picture.getPixel(place[0] + x, place[1] + y))
+        // Android may still show the app's opening screen for a moment. It has no keys on it.
+        waitUntil("the whole keyboard is black in a screenshot") {
+            val picture = automation.takeScreenshot() ?: return@waitUntil true // Android refused to take one at all.
+            (0 until activity.keyboard.height step 10).all { y ->
+                (0 until activity.keyboard.width step 10).all { x -> picture.getPixel(place[0] + x, place[1] + y) == Color.BLACK }
             }
         }
     }

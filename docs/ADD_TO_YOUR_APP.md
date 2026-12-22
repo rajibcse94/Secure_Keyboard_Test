@@ -65,6 +65,10 @@ func secureKeyboardDidPressDone(_ keyboard: SecureKeyboardView) {
 
 In SwiftUI, wrap it in a `UIViewRepresentable`.
 
+![The iPhone PIN keyboard and password keyboard, both with shuffled keys](images/ios-keyboard.png)
+
+*Drawn by the keyboard itself on an iPhone simulator, not a photo of a real iPhone.*
+
 ## 4. Flutter and React Native
 
 Use the same two native keyboards through a platform view (Flutter) or a native component (React Native). Pass only the
@@ -110,3 +114,15 @@ Other limits:
 - A password keyboard keeps its letters in place until the password is finished. `MoveKeys.AFTER_EVERY_KEY` also hides
   repeated letters, but it is slow to use.
 - Only English letters, digits and common symbols can be typed.
+
+## 7. What has been tested
+
+| Check | How |
+|---|---|
+| Bank opens what the Android and iPhone keyboards make | Automated tests of both. The iPhone bytes are opened by the Java server example |
+| Keys move, typing is erased, risks stop the keyboard | Automated tests for Android 7, 11, 14 and 16, and on an iPhone simulator with iOS 26 |
+| Screenshot is black, software taps are refused, touchscreen taps work, a fake accessibility tool stops the keyboard | Virtual phone with Android 15 |
+| iPhone recording, mirroring and screenshots | **Only imitated.** The tests send the keyboard the same messages that iOS sends |
+| Android casting and "Show taps" | **Only imitated** in automated tests |
+| Real Android phone, real iPhone, TalkBack, VoiceOver | **Not tested yet** |
+| Independent security test | **Not done yet** |
