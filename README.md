@@ -17,7 +17,8 @@ password or PIN while it is typed, and make a stolen password or PIN useless.
 Version 1.1 added login without a password, payment without typing a PIN, and encryption of each character.
 
 **[Download the app (APK, 2.2 MB)](download/SecureKeypadDemo.apk?raw=true)** ·
-[See the demo](#see-the-demo) · [App screens](#app-screens) · [Install and try it](#install-and-try-it) ·
+[See the demo](#see-the-demo) · [App screens](#app-screens) · [How the app works](#how-the-app-works) ·
+[Install and try it](#install-and-try-it) ·
 [What protects what](#what-protects-what) · [From every side](#from-every-side) · [Limits](#limits) · [Build](#build)
 
 > Never type a real password or PIN into this demo. Use only the fake ones below.
@@ -68,6 +69,13 @@ The app also has an ordinary PIN screen with no protection, so you can compare. 
 normal keyboard, which is not in this picture.
 
 <img src="docs/images/app-ordinary.png" width="270" alt="Ordinary PIN screen, unprotected on purpose">
+
+## How the app works
+
+![Flowchart in 12 steps: open the app, phone safety check, log in with fingerprint or face, bank checks it is you, choose the payment, second safety check with no phone call, PIN or no PIN, approve with fingerprint or face, bank checks the approval, the daily limit and whether the payment looks normal, then the money is sent at once or held for 24 hours, then the result and logout](docs/images/app-flowchart.png)
+
+Blue steps run in the phone app, yellow steps use the phone's secure hardware, and green steps belong on the
+bank's server. In this demo the bank is a pretend one inside the app.
 
 ## Install and try it
 
