@@ -32,7 +32,7 @@ button:focus-visible{outline:3px solid #1769e0;outline-offset:2px}
 <div class="band slab"><div class="pair"><div><h2>Your phone</h2><div class="phone"><div class="scr" id="own"></div></div><p class="log" id="ownlog" aria-live="polite"></p></div>
 <div><h2>What the hacker sees</h2><div class="phone"><div class="scr" id="hack"></div></div><p class="log" id="hacklog" aria-live="polite"></p></div></div></div>
 <div class="band"><div class="in"><h2>What else a hacker may try</h2>
-<ul class="att"><li>Installs a fake keyboard<b>Never used</b></li><li>Installs a spying app<b>The keyboard stays closed</b></li><li>Taps by remote control<b>Tap refused, typing erased</b></li><li>Uses your correct PIN on another phone<b>Refused, because it is not your phone or finger</b></li></ul></div></div>
+<ul class="att"><li>Installs a fake keyboard<b>It cannot open in this app</b></li><li>Installs a spying app<b>The keyboard stays closed</b></li><li>Taps by remote control<b>Tap refused, typing erased</b></li><li>Uses your correct PIN on another phone<b>Refused, because it is not your phone or finger</b></li></ul></div></div>
 <div class="band"><div class="in"><h2>What this cannot promise</h2><p>This shows Android. An iPhone lets people take screenshots, but they do not show which key you tapped. If a hacker has full control of the phone (rooted or jailbroken), no app can guarantee that typing stays hidden, so the bank must also check the phone.</p></div></div>
 <script>{
 const $=i=>document.getElementById(i),rm=()=>[..."1234567890"],mix=a=>{for(let i=a.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
