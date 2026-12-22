@@ -3,15 +3,14 @@ package io.github.rajibcse94.securekeyboard
 import java.io.ByteArrayOutputStream
 
 /**
- * Holds a PIN or password while it is being typed. [SecureKeyboardView] uses it for you. It is public
- * so that tests of the bank's side can make the same thing the keyboard makes.
+ * Holds a PIN or password while it is being typed.
  *
  * Each character is encrypted for the bank the moment it arrives, and only the encrypted form is
  * kept. The app has no key that opens it, so not even this class can read back what was typed.
  *
  * [newNonce] is asked for the bank's one-time number when typing starts, and again after a wipe.
  */
-class SecretBuffer(
+internal class SecretBuffer(
     private val capacity: Int,
     bankKey: BankKey,
     private val newNonce: () -> ByteArray,

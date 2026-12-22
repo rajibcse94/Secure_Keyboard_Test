@@ -17,9 +17,9 @@ import android.view.accessibility.AccessibilityManager
 import java.util.function.Consumer
 
 /** Screen protections for one activity, and checks for signs that someone else is watching. */
-class ScreenGuard(
+internal class ScreenGuard(
     private val activity: Activity,
-    private val policy: SecurityPolicy = SecurityPolicy(),
+    private val policy: SecurityPolicy,
     private val onRiskChanged: () -> Unit,
 ) {
     private var beingRecorded = false
@@ -87,10 +87,7 @@ class ScreenGuard(
     }
 
     /** Reasons not to type a secret now. Empty means nothing suspicious was found. */
-    fun risks(): List<Risk> = risks(checkCalls = policy.stopDuringCalls)
-
-    /** [checkCalls] true also reports a phone or internet call, whatever the policy says. */
-    fun risks(checkCalls: Boolean): List<Risk> = buildList {
+    fun risks(): List<Risk> = buildList {
         fun found(kind: Risk.Kind, message: Int, vararg details: Any) = add(Risk(kind, activity.getString(message, *details)))
 
         if (beingRecorded) found(Risk.Kind.SCREEN_RECORDED, R.string.securekeyboard_risk_recorded)
@@ -114,7 +111,7 @@ class ScreenGuard(
         }
 
         val onCall = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
-        if (checkCalls && onCall) found(Risk.Kind.PHONE_CALL, R.string.securekeyboard_risk_call)
+        if (policy.stopDuringCalls && onCall) found(Risk.Kind.PHONE_CALL, R.string.securekeyboard_risk_call)
     }
 
     /**

@@ -10,42 +10,47 @@ internal sealed interface Key {
     data object Symbols : Key
 }
 
-/** Which key goes where. Digits, letters and symbols are all shuffled. */
+/** Which key goes where. */
 internal object KeyLayout {
-    fun pin(random: Random): List<List<Key>> {
-        val digits = shuffledDigits(random)
+    fun pin(places: KeyPlaces): List<List<Key>> {
+        val digits = keys(places.pinDigits)
         return digits.take(9).chunked(3) + listOf(listOf(Key.Delete, digits[9], Key.Done))
     }
 
-    fun password(places: PasswordPlaces, upperCase: Boolean, symbols: Boolean): List<List<Key>> {
+    fun password(places: KeyPlaces, upperCase: Boolean, symbols: Boolean): List<List<Key>> {
         val rows = when {
             symbols -> places.symbolRows
             upperCase -> places.letterRows.map { it.uppercase() }
             else -> places.letterRows
         }.map(::keys)
-        return listOf(keys(places.digits), rows[0], rows[1], listOf(Key.Shift) + rows[2] + Key.Delete) +
+        return listOf(keys(places.passwordDigits), rows[0], rows[1], listOf(Key.Shift) + rows[2] + Key.Delete) +
             listOf(listOf(Key.Symbols, Key.Character(' '), Key.Done))
     }
-
-    fun shuffledDigits(random: Random): List<Key> = keys(shuffle("0123456789", random))
 
     private fun keys(characters: String) = characters.map { Key.Character(it) }
 }
 
 /**
- * Where each character sits on the password keyboard. One set of places is normally kept for
- * a whole password, so a key can be found again after switching between small, capital and symbol keys.
+ * Where each character sits. One set of places is kept until the next change, so a key can be found again
+ * after switching between small, capital and symbol keys.
+ *
+ * PIN digits are always shuffled. Finding one of ten keys is quick, but finding one of 26 letters is slow,
+ * so letters keep their normal places unless [shufflePassword] is true.
  */
-internal class PasswordPlaces(random: Random) {
-    val digits = shuffle("0123456789", random)
-    val letterRows = rows(shuffle("abcdefghijklmnopqrstuvwxyz", random), 10, 9)
-    val symbolRows = rows(shuffle("@#$%&*-+=!?/:;'\"().,_~^[]", random), 9, 9)
+internal class KeyPlaces(random: Random, shufflePassword: Boolean) {
+    private val order: (String) -> String =
+        if (shufflePassword) { characters -> shuffle(characters, random) } else { characters -> characters }
+
+    val pinDigits = shuffle("0123456789", random)
+    val passwordDigits = order("1234567890")
+    val letterRows = rows(order("qwertyuiopasdfghjklzxcvbnm"), 10, 9)
+    val symbolRows = rows(order("@#$%&*-+=!?/:;'\"().,_~^[]"), 9, 9)
 
     private fun rows(characters: String, first: Int, second: Int) = listOf(
         characters.take(first),
         characters.substring(first, first + second),
         characters.drop(first + second),
     )
-}
 
-private fun shuffle(characters: String, random: Random) = characters.toList().shuffled(random).joinToString("")
+    private fun shuffle(characters: String, random: Random) = characters.toList().shuffled(random).joinToString("")
+}

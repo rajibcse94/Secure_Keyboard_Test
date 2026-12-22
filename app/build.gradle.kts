@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.securekeypad"
         minSdk = 30
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4-demo"
+        versionCode = 6
+        versionName = "1.5-demo"
     }
     buildTypes {
         release {

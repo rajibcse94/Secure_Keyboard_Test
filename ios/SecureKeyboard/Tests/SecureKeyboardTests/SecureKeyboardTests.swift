@@ -19,12 +19,12 @@ final class SecureKeyboardTests: XCTestCase, SecureKeyboardDelegate {
     private func shown(
         _ mode: SecureKeyboardView.Mode = .pin,
         places: Int = 6,
-        moveKeys: SecureKeyboardView.MoveKeys? = nil,
+        strength: SecureKeyboardView.Strength = .easy,
         captured: Bool = false
     ) throws -> SecureKeyboardView {
         let nonce = self.nonce
         let keyboard = SecureKeyboardView(
-            mode: mode, maxLength: places, bankKey: try BankKey(pem: TestKey.publicPem), newNonce: { nonce }, moveKeys: moveKeys
+            mode: mode, maxLength: places, bankKey: try BankKey(pem: TestKey.publicPem), newNonce: { nonce }, strength: strength
         )
         keyboard.delegate = self
         keyboard.isScreenCaptured = { _ in captured }
@@ -89,40 +89,51 @@ final class SecureKeyboardTests: XCTestCase, SecureKeyboardDelegate {
         XCTAssertEqual(short, keyboard.take()?.count)
     }
 
-    func testPinKeysMoveAfterEveryDigit() throws {
+    func testPinKeysStayStillUntilTheEntryEnds() throws {
         let keyboard = try shown()
+        var layouts = [texts(keyboard)]
+        for _ in 0..<6 { try tap("7", on: keyboard) }
+        XCTAssertEqual(layouts[0], texts(keyboard))
+        for _ in 0..<5 {
+            try tap("7", on: keyboard)
+            _ = keyboard.take()
+            layouts.append(texts(keyboard))
+        }
+        XCTAssertGreaterThanOrEqual(Set(layouts).count, 5)
+        for layout in layouts { XCTAssertEqual(layout.sorted(), (["⌫", "OK"] + (0...9).map(String.init)).sorted()) }
+    }
+
+    func testPinKeysMoveAfterEveryDigitWhenStrongest() throws {
+        let keyboard = try shown(strength: .strongest)
         var layouts = [texts(keyboard)]
         for _ in 0..<6 {
             try tap("7", on: keyboard)
             layouts.append(texts(keyboard))
         }
         XCTAssertGreaterThanOrEqual(Set(layouts).count, 6)
-        for layout in layouts { XCTAssertEqual(layout.sorted(), (["⌫", "OK"] + (0...9).map(String.init)).sorted()) }
     }
 
-    func testPasswordKeysStayUntilTheEntryEndsUnlessAskedToMove() throws {
-        let still = try shown(.password, places: 32)
-        let before = texts(still)
-        try tap("a", on: still)
-        XCTAssertEqual(before, texts(still))
-        _ = still.take()
-        XCTAssertNotEqual(before, texts(still))
-
-        let moving = try shown(.password, places: 32, moveKeys: .afterEveryKey)
-        let first = texts(moving)
-        try tap("a", on: moving)
-        XCTAssertNotEqual(first, texts(moving))
+    func testStrongestPasswordKeysChangeOnlyBetweenEntries() throws {
+        let keyboard = try shown(.password, places: 32, strength: .strongest)
+        let before = texts(keyboard)
+        try tap("a", on: keyboard)
+        XCTAssertEqual(before, texts(keyboard))
+        _ = keyboard.take()
+        XCTAssertNotEqual(before, texts(keyboard))
     }
 
-    func testEveryPasswordCharacterAppearsOnce() throws {
-        let places = PasswordPlaces()
-        func characters(symbols: Bool) -> [Character] {
-            KeyLayout.password(places, upperCase: false, symbols: symbols).joined().compactMap {
-                if case .character(let character) = $0 { return character } else { return nil }
-            }.sorted()
+    func testEveryPasswordCharacterAppearsOnce() {
+        for shuffled in [false, true] {
+            let places = KeyPlaces(shufflePassword: shuffled)
+            func characters(symbols: Bool) -> [Character] {
+                KeyLayout.password(places, upperCase: false, symbols: symbols).joined().compactMap {
+                    if case .character(let character) = $0 { return character } else { return nil }
+                }.sorted()
+            }
+            XCTAssertEqual(characters(symbols: false), "abcdefghijklmnopqrstuvwxyz 0123456789".sorted())
+            XCTAssertEqual(characters(symbols: true), "@#$%&*-+=!?/:;'\"().,_~^[] 0123456789".sorted())
         }
-        XCTAssertEqual(characters(symbols: false), "abcdefghijklmnopqrstuvwxyz 0123456789".sorted())
-        XCTAssertEqual(characters(symbols: true), "@#$%&*-+=!?/:;'\"().,_~^[] 0123456789".sorted())
+        XCTAssertEqual(KeyPlaces(shufflePassword: false).letterRows.map { String($0) }, ["qwertyuiop", "asdfghjkl", "zxcvbnm"])
     }
 
     func testRecordingThatStartsWhileTypingErasesAndRemovesTheKeys() throws {

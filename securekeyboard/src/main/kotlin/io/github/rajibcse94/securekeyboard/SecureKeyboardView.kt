@@ -40,17 +40,26 @@ class SecureKeyboardView(
     private val listener: Listener,
     policy: SecurityPolicy = SecurityPolicy(),
     private val colors: KeyboardColors = KeyboardColors(),
-    private val moveKeys: MoveKeys = if (mode == Mode.PIN) MoveKeys.AFTER_EVERY_KEY else MoveKeys.AFTER_EVERY_ENTRY,
+    private val strength: Strength = Strength.EASY,
 ) : LinearLayout(context) {
 
-    /** Typed characters are erased if they are not sent within the time limit, counted from the first one. */
-    enum class Mode(val timeLimitMs: Int) { PIN(30_000), PASSWORD(90_000) }
+    enum class Mode { PIN, PASSWORD }
 
     /**
-     * When the keys change places. [AFTER_EVERY_KEY] on a password keyboard hides repeated letters too,
-     * but finding each letter again is slow.
+     * How much the keys move. This only matters to someone who can see where the finger lands but cannot see
+     * the screen, for example by reading the phone's motion sensors.
      */
-    enum class MoveKeys { AFTER_EVERY_KEY, AFTER_EVERY_ENTRY }
+    enum class Strength {
+        /**
+         * PIN digits are in new places each time the keyboard opens and then stay still, so such a person only
+         * learns whether a digit was repeated. Password letters are in their normal places, so there such a
+         * person could learn the letters.
+         */
+        EASY,
+
+        /** PIN digits move after every key, and password letters are in new places each time. Slower to use. */
+        STRONGEST,
+    }
 
     interface Listener {
         /** For drawing dots. The characters themselves are never given to the app. */
@@ -62,14 +71,14 @@ class SecureKeyboardView(
         /** Everything typed was erased and the keys are gone. Explain why, then call [tryAgain]. */
         fun onStopped(risks: List<Risk>)
 
-        /** What was typed took too long and was erased. The keys are still there. */
+        /** No key was pressed for [IDLE_LIMIT_MS], so what was typed was erased. The keys are still there. */
         fun onTimeUp()
     }
 
     private val random = SecureRandom()
     private val secret = SecretBuffer(maxLength, bankKey, newNonce)
     private val guard = ScreenGuard(activityOf(context), policy, ::onRiskChanged)
-    private var passwordPlaces = PasswordPlaces(random)
+    private var places = newPlaces()
     private val accessibility = context.getSystemService(AccessibilityManager::class.java)
     private val timeUp = Runnable {
         reset()
@@ -226,7 +235,7 @@ class SecureKeyboardView(
     private fun erase() {
         removeCallbacks(timeUp)
         secret.wipe()
-        passwordPlaces = PasswordPlaces(random)
+        places = newPlaces()
         upperCase = false
         symbols = false
     }
@@ -253,20 +262,23 @@ class SecureKeyboardView(
     }
 
     private fun onCharacterAdded() {
-        if (length == 1) postDelayed(timeUp, timeLimitMs())
+        removeCallbacks(timeUp)
+        postDelayed(timeUp, idleLimitMs())
         // Screen reader users find keys by touch, so for them the keys stay put until the entry is finished.
-        if (moveKeys == MoveKeys.AFTER_EVERY_KEY && !accessibility.isTouchExplorationEnabled) {
-            passwordPlaces = PasswordPlaces(random)
+        if (mode == Mode.PIN && strength == Strength.STRONGEST && !accessibility.isTouchExplorationEnabled) {
+            places = newPlaces()
             showKeys()
         }
     }
 
+    private fun newPlaces() = KeyPlaces(random, shufflePassword = strength == Strength.STRONGEST)
+
     /** People who asked Android for more time get it. */
-    private fun timeLimitMs(): Long =
+    private fun idleLimitMs(): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            accessibility.getRecommendedTimeoutMillis(mode.timeLimitMs, AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong()
+            accessibility.getRecommendedTimeoutMillis(IDLE_LIMIT_MS, AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong()
         } else {
-            mode.timeLimitMs.toLong()
+            IDLE_LIMIT_MS.toLong()
         }
 
     /** Draws the keys, or keeps their space empty while stopped or off screen. */
@@ -274,8 +286,8 @@ class SecureKeyboardView(
         removeAllViews()
         val keysAllowed = watching && !stopped
         val rows = when (mode) {
-            Mode.PIN -> KeyLayout.pin(random)
-            Mode.PASSWORD -> KeyLayout.password(passwordPlaces, upperCase, symbols)
+            Mode.PIN -> KeyLayout.pin(places)
+            Mode.PASSWORD -> KeyLayout.password(places, upperCase, symbols)
         }
         for (row in rows) {
             val rowView = LinearLayout(context)
@@ -322,6 +334,7 @@ class SecureKeyboardView(
             cornerRadius = dp(8).toFloat()
             setColor(keyColor)
         }
+        isFocusable = true // Before Android 8 a clickable view does not get this by itself.
         isSoundEffectsEnabled = false
         isHapticFeedbackEnabled = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) defaultFocusHighlightEnabled = false
@@ -334,6 +347,7 @@ class SecureKeyboardView(
     companion object {
         const val NONCE_BYTES = 16
         const val MAX_CHARACTERS = 32
+        const val IDLE_LIMIT_MS = 30_000
 
         private tailrec fun activityOf(context: Context): Activity = when (context) {
             is Activity -> context

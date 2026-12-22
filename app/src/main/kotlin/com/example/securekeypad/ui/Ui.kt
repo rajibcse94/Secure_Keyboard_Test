@@ -4,15 +4,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
-import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.widget.Button
-import android.widget.EditText
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,12 +28,6 @@ fun View.dp(value: Int) = context.dp(value)
 
 /** A scrolling page that keeps clear of the status bar, navigation bar and keyboard. */
 class Page(context: Context) : ScrollView(context) {
-    /** Return true to ignore a touch anywhere on the page. */
-    var refuseTouch: (MotionEvent) -> Boolean = { false }
-
-    /** Return true to ignore a key press. Never asked about typing in a normal text box. */
-    var refuseKey: (KeyEvent) -> Boolean = { false }
-
     val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(20), dp(20), dp(20))
@@ -52,20 +43,6 @@ class Page(context: Context) : ScrollView(context) {
             insets
         }
     }
-
-    /** Android 14+: only declared accessibility tools, such as TalkBack, can read or press anything here. */
-    fun hideFromSpyingApps() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            setAccessibilityDataSensitive(ACCESSIBILITY_DATA_SENSITIVE_YES)
-        }
-    }
-
-    override fun onFilterTouchEventForSecurity(event: MotionEvent) =
-        !refuseTouch(event) && super.onFilterTouchEventForSecurity(event)
-
-    /** Buttons and keypad keys can be pressed with Enter or a remote control's keys, not only by touch. */
-    override fun dispatchKeyEvent(event: KeyEvent) =
-        (findFocus() !is EditText && refuseKey(event)) || super.dispatchKeyEvent(event)
 
     fun <T : View> add(view: T, topMargin: Int = 0): T {
         column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -104,8 +81,18 @@ class Page(context: Context) : ScrollView(context) {
                 cornerRadius = dp(10).toFloat()
                 if (primary) setColor(Palette.ACCENT) else setStroke(dp(1), Palette.ACCENT)
             }
-            filterTouchesWhenObscured = true
             setOnClickListener { onClick() }
+        },
+        12,
+    )
+
+    fun option(text: String, checked: Boolean, onChange: (Boolean) -> Unit) = add(
+        CheckBox(context).apply {
+            this.text = text
+            textSize = 16f
+            minHeight = dp(48)
+            isChecked = checked
+            setOnCheckedChangeListener { _, isOn -> onChange(isOn) }
         },
         12,
     )

@@ -32,6 +32,8 @@ jobs:
       - name: Save the pictures
         if: always()
         run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/result.xcresult" --output-path "$RUNNER_TEMP/pictures"
+      - name: Print the pictures
+        run: cd "$RUNNER_TEMP/pictures" && for f in *.png; do echo "PICTURE:$f:$(base64 -i "$f")"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

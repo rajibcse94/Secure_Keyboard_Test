@@ -10,7 +10,7 @@ public protocol SecureKeyboardDelegate: AnyObject {
     /// Everything typed was erased and the keys are gone. Explain why, then call `tryAgain()`.
     func secureKeyboard(_ keyboard: SecureKeyboardView, didStopFor risk: Risk)
 
-    /// What was typed took too long and was erased. The keys are still there.
+    /// No key was pressed for `idleLimit`, so what was typed was erased. The keys are still there.
     func secureKeyboardDidRunOutOfTime(_ keyboard: SecureKeyboardView)
 }
 
@@ -37,30 +37,32 @@ public struct KeyboardColors {
 public final class SecureKeyboardView: UIView {
     public static let nonceBytes = 16
     public static let maxCharacters = 32
+    public static let idleLimit: TimeInterval = 30
 
     public enum Mode {
         case pin
         case password
-
-        /// Typed characters are erased if they are not sent within this time, counted from the first one.
-        public var timeLimit: TimeInterval { self == .pin ? 30 : 90 }
     }
 
-    /// When the keys change places. `afterEveryKey` on a password keyboard hides repeated letters too, but
-    /// finding each letter again is slow.
-    public enum MoveKeys {
-        case afterEveryKey
-        case afterEveryEntry
+    /// How much the keys move. This only matters to someone who can see where the finger lands but cannot see
+    /// the screen.
+    public enum Strength {
+        /// PIN digits are in new places each time the keyboard opens and then stay still, so such a person only
+        /// learns whether a digit was repeated. Password letters are in their normal places, so there such a
+        /// person could learn the letters.
+        case easy
+        /// PIN digits move after every key, and password letters are in new places each time. Slower to use.
+        case strongest
     }
 
     public weak var delegate: SecureKeyboardDelegate?
 
     private let mode: Mode
-    private let moveKeys: MoveKeys
+    private let strength: Strength
     private let colors: KeyboardColors
     private let secret: SecretBuffer
     private let rowsView = UIStackView()
-    private var passwordPlaces = PasswordPlaces()
+    private var places: KeyPlaces
     private var upperCase = false
     private var symbols = false
     private var stopped = false
@@ -80,11 +82,12 @@ public final class SecureKeyboardView: UIView {
         bankKey: BankKey,
         newNonce: @escaping () -> Data,
         colors: KeyboardColors = KeyboardColors(),
-        moveKeys: MoveKeys? = nil
+        strength: Strength = .easy
     ) {
         self.mode = mode
         self.colors = colors
-        self.moveKeys = moveKeys ?? (mode == .pin ? .afterEveryKey : .afterEveryEntry)
+        self.strength = strength
+        places = KeyPlaces(shufflePassword: strength == .strongest)
         secret = SecretBuffer(capacity: maxLength, bankKey: bankKey, newNonce: newNonce)
         super.init(frame: .zero)
         semanticContentAttribute = .forceLeftToRight
@@ -205,7 +208,7 @@ public final class SecureKeyboardView: UIView {
         timer?.invalidate()
         timer = nil
         secret.wipe()
-        passwordPlaces = PasswordPlaces()
+        places = newPlaces()
         upperCase = false
         symbols = false
     }
@@ -236,17 +239,15 @@ public final class SecureKeyboardView: UIView {
     }
 
     private func characterAdded() {
-        if length == 1 {
-            // iOS has no setting for extra time, so people who use an assistive tool get four times as long.
-            let usesAssistiveTool = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-            let limit = mode.timeLimit * (usesAssistiveTool ? 4 : 1)
-            timer?.invalidate()
-            timer = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { [weak self] _ in self?.timeUp() }
-        }
+        let usesAssistiveTool = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        // iOS has no setting for extra time, so people who use an assistive tool get four times as long.
+        let limit = Self.idleLimit * (usesAssistiveTool ? 4 : 1)
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { [weak self] _ in self?.timeUp() }
         // VoiceOver and Switch Control users find keys one by one, so for them the keys stay put until the
         // entry is finished.
-        if moveKeys == .afterEveryKey && !UIAccessibility.isVoiceOverRunning && !UIAccessibility.isSwitchControlRunning {
-            passwordPlaces = PasswordPlaces()
+        if mode == .pin && strength == .strongest && !usesAssistiveTool {
+            places = newPlaces()
             showKeys()
         }
     }
@@ -255,6 +256,8 @@ public final class SecureKeyboardView: UIView {
         reset()
         delegate?.secureKeyboardDidRunOutOfTime(self)
     }
+
+    private func newPlaces() -> KeyPlaces { KeyPlaces(shufflePassword: strength == .strongest) }
 
     // MARK: Drawing
 
@@ -265,8 +268,8 @@ public final class SecureKeyboardView: UIView {
         rowsView.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard window != nil, appIsActive, !stopped else { return }
         let rows = mode == .pin
-            ? KeyLayout.pin()
-            : KeyLayout.password(passwordPlaces, upperCase: upperCase, symbols: symbols)
+            ? KeyLayout.pin(places)
+            : KeyLayout.password(places, upperCase: upperCase, symbols: symbols)
         for row in rows {
             let rowView = UIStackView()
             rowView.spacing = spacing

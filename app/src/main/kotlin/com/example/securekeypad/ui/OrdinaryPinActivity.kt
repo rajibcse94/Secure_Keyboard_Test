@@ -10,10 +10,10 @@ class OrdinaryPinActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val page = Page(this)
-        page.title("Ordinary PIN screen")
+        page.title("Ordinary keyboard")
         page.body(
-            "This screen is unprotected on purpose. Take a screenshot or start a screen recording, " +
-                "then type a made-up PIN. The keyboard and the last digit can be seen.",
+            "Unprotected on purpose. Type a made-up PIN and take a screenshot. " +
+                "You can see the keyboard and the last digit.",
             Palette.DANGER,
         )
         page.add(
@@ -23,7 +23,7 @@ class OrdinaryPinActivity : Activity() {
             },
             20,
         )
-        page.body("Now try the same on the secure PIN screen. The screenshot is blocked or comes out blank.")
+        page.body("Then try the same with the secure keyboard. The screenshot is blocked or black.")
         page.button("Back", primary = false) { finish() }
         setContentView(page)
     }

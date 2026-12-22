@@ -65,8 +65,8 @@ class SecureKeyboardViewTest {
         mode: SecureKeyboardView.Mode = SecureKeyboardView.Mode.PIN,
         places: Int = 6,
         policy: SecurityPolicy = SecurityPolicy(),
-        moveKeys: SecureKeyboardView.MoveKeys = SecureKeyboardView.MoveKeys.AFTER_EVERY_KEY,
-    ) = SecureKeyboardView(activity, mode, places, BankKey(BANK.public), { nonce }, listener, policy, moveKeys = moveKeys)
+        strength: SecureKeyboardView.Strength = SecureKeyboardView.Strength.EASY,
+    ) = SecureKeyboardView(activity, mode, places, BankKey(BANK.public), { nonce }, listener, policy, strength = strength)
 
     private fun shown(keyboard: SecureKeyboardView = keyboard()) = keyboard.also {
         activity.setContentView(it)
@@ -143,20 +143,79 @@ class SecureKeyboardViewTest {
 
     @Test fun thereAreNoKeysBeforeItIsOnScreen() = assertTrue(keys(keyboard()).isEmpty())
 
-    @Test fun passwordKeysMoveAfterEveryKeyIfAsked() {
-        val keyboard = shown(keyboard(SecureKeyboardView.Mode.PASSWORD, 32))
-        val before = keys(keyboard).map { it.text.toString() }
-        keyboard.tap("a")
-        assertFalse(before == keys(keyboard).map { it.text.toString() })
+    private fun SecureKeyboardView.texts() = keys(this).map { it.text.toString() }
+
+    @Test fun pinKeysStayStillUntilTheEntryEnds() {
+        val keyboard = shown()
+        val before = keyboard.texts()
+        repeat(6) { keyboard.tap("7") }
+        assertEquals(before, keyboard.texts())
+        val next = List(5) {
+            keyboard.tap("7")
+            keyboard.take()
+            keyboard.texts()
+        }
+        assertTrue("6 random layouts are never mostly the same", (next + listOf(before)).distinct().size >= 5)
     }
 
-    @Test fun passwordKeysCanStayUntilTheEntryEnds() {
-        val keyboard = shown(keyboard(SecureKeyboardView.Mode.PASSWORD, 32, moveKeys = SecureKeyboardView.MoveKeys.AFTER_EVERY_ENTRY))
-        val before = keys(keyboard).map { it.text.toString() }
+    @Test fun pinKeysMoveAfterEveryDigitWhenStrongest() {
+        val keyboard = shown(keyboard(strength = SecureKeyboardView.Strength.STRONGEST))
+        val layouts = mutableListOf(keyboard.texts())
+        repeat(6) { keyboard.tap("7"); layouts += keyboard.texts() }
+        assertTrue("7 random layouts are never mostly the same", layouts.distinct().size >= 6)
+    }
+
+    @Test fun pinKeysStayStillForScreenReaderUsersEvenWhenStrongest() {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        val keyboard = shown(keyboard(strength = SecureKeyboardView.Strength.STRONGEST))
+        val before = keyboard.texts()
+        keyboard.tap("7")
+        assertEquals(before, keyboard.texts())
+    }
+
+    @Test fun strongestPasswordKeysChangeOnlyBetweenEntries() {
+        val keyboard = shown(keyboard(SecureKeyboardView.Mode.PASSWORD, 32, strength = SecureKeyboardView.Strength.STRONGEST))
+        val before = keyboard.texts()
         keyboard.tap("a")
-        assertEquals(before, keys(keyboard).map { it.text.toString() })
+        assertEquals(before, keyboard.texts())
         keyboard.take()
-        assertFalse(before == keys(keyboard).map { it.text.toString() })
+        assertFalse(before == keyboard.texts())
+    }
+
+    @Test fun aPasswordWithCapitalsAndSymbolsCanBeTyped() {
+        val keyboard = shown(keyboard(SecureKeyboardView.Mode.PASSWORD, 32))
+        listOf("⇧", "D", "⇧", "e", "m", "o", "#+=", "@", "abc", "1", "space").forEach { keyboard.tap(it) }
+        assertEquals("Demo@1 ", String(SealedSecretOpener.open(keyboard.take(), BANK.private, nonce, 32)))
+    }
+
+    @Test fun aRealKeyboardCanPressAKey() {
+        val keyboard = shown()
+        assertTrue(keys(keyboard).first { it.text.toString() == "1" }.requestFocus())
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            activity.dispatchKeyEvent(KeyEvent(0, 0, action, KeyEvent.KEYCODE_ENTER, 0, 0, 3, 0))
+        }
+        settle()
+        assertEquals(1, keyboard.length)
+    }
+
+    @Test fun softwareBackKeyIsNotMistakenForRemoteControl() {
+        val keyboard = shown()
+        keyboard.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0))
+        settle()
+        assertTrue(stops.isEmpty())
+    }
+
+    @Test fun itIsHiddenFromSpyingAppsAndAutofill() {
+        val keyboard = shown()
+        assertFalse(keyboard.onCheckIsTextEditor())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, keyboard.importantForAutofill)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertTrue(keys(keyboard).all { it.isAccessibilityDataSensitive })
+        } else {
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, keyboard.importantForAccessibility)
+        }
     }
 
     @Test fun softwareTapsStopIt() {
@@ -246,11 +305,13 @@ class SecureKeyboardViewTest {
         assertEquals(0, timeUps)
     }
 
-    @Test fun halfTypedPinIsErasedAfterTheTimeLimit() {
+    @Test fun halfTypedPinIsErasedWhenNoKeyIsPressedForAWhile() {
         val keyboard = shown()
-        keyboard.tap("1")
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29))
-        assertEquals(1, keyboard.length)
+        repeat(3) {
+            keyboard.tap("1")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29))
+        }
+        assertEquals("slow typing is fine", 3, keyboard.length)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(0, keyboard.length)
         assertEquals(1, timeUps)
