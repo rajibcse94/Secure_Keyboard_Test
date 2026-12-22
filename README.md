@@ -3,7 +3,17 @@
 A pretend bank app with fake data and no internet permission. It shows how a financial app can hide a
 password or PIN while it is typed, and make a stolen password or PIN useless.
 
-**New in version 1.3: a stronger keyboard**
+**New in version 1.4: a keyboard for your own app**
+
+- **The keyboard is now a separate part** that any Android app can add. There is an iPhone version too.
+  See [Add the secure keyboard to your app](docs/ADD_TO_YOUR_APP.md).
+- **It protects itself**, even if the app around it forgets to.
+- **A hacker's app that pretends to be an accessibility tool is refused.** Only tools that came with the phone or from the
+  Play Store are trusted.
+- **It stops if the phone is set to show where you tap.**
+- **The encrypted result is always the same size**, so it does not show how long a password is.
+
+**Version 1.3: a stronger keyboard**
 
 - **The PIN keys move after every digit**, so the place you tap says very little.
 - **The bank asks for only 3 of the 6 PIN digits**, such as the 2nd, 4th and 5th. They change after each correct PIN.
@@ -87,7 +97,7 @@ bank's server. In this demo the bank is a pretend one inside the app.
 
 You need a phone with Android 11 or newer, and a fingerprint or secure face unlock set up.
 
-**If you installed version 1.0, uninstall it first.** Versions 1.1 and 1.2 can be updated directly. If USB debugging is
+**If you installed version 1.0, uninstall it first.** Versions 1.1 to 1.3 can be updated directly. If USB debugging is
 on, turn it off first, or the app will pause.
 
 1. On the phone, open this page and tap
@@ -120,6 +130,7 @@ uninstall the app when you are done.
 | Working out the password from where you tap | Letters and symbols are shuffled for each password | All |
 | Seeing you type the PIN once | Only 3 of 6 digits are asked for, and they change next time | All |
 | Starting again until the bank asks for the digits already seen | The same digits are asked for until they are right | All |
+| Showing your taps on the screen | The keypad does not open while "Show taps" is on | All |
 | Leaving a half-typed PIN on the screen | Erased after 30 seconds (password: 90) | All |
 | Someone watching you type the password | Log in without one, so nothing is typed | All |
 | Malware reading the app's memory | Each character is encrypted for the bank as it is pressed | All |
@@ -128,7 +139,8 @@ uninstall the app when you are done.
 | Windows drawn on top | Other apps' overlays are hidden | 12+ |
 | Accessibility malware | Keys are hidden from all services | 11 to 13 |
 | Accessibility malware | Keys are readable only by declared accessibility tools | 14+ |
-| Someone recording or controlling the phone | The keypad does not open | Service check 12+, recording check 15+ |
+| Accessibility malware that claims to be such a tool | The keypad does not open unless the tool came with the phone or from the Play Store | All |
+| Someone recording or controlling the phone | The keypad does not open | Service check on all, recording check 15+ |
 | A risk that starts while you are typing | What you typed is erased and the app stops | Displays and USB debugging 11+, calls 12+, services 13+, recording 15+ |
 | Remote control by software | Taps and key presses that did not come from the touchscreen or a real keyboard are ignored, and typing stops | All |
 | Remote control from a computer | The keypad does not open while USB debugging is on | All |
@@ -192,7 +204,10 @@ uninstall the app when you are done.
 
 Needs JDK 17+, and the Android SDK (platform 36, build tools 36.0.0).
 
-    ./gradlew :app:testDebugUnitTest :app:assembleRelease
+    ./gradlew :bank-server-example:test :securekeyboard:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease
+
+With a phone or emulator connected, `./gradlew :securekeyboard:connectedAndroidTest` checks the keyboard on it. The iPhone
+keyboard is tested with Xcode, and GitHub runs all the tests except the connected ones on every push.
 
 The APK is written to `app/build/outputs/apk/release/`. It is signed with the test key in `~/.android/debug.keystore`
 and is closed to debuggers. A real app needs its own private key.
@@ -204,7 +219,11 @@ and is closed to debuggers. A real app needs its own private key.
 | `download/SecureKeypadDemo.apk` | The app, ready to install |
 | `docs/preview.html` | The browser simulation |
 | `docs/images/` | The pictures on this page |
-| `app/src/main/.../ui` | The screens and the secure keypad |
-| `app/src/main/.../security` | Screen protection, encryption and the phone's key |
+| `securekeyboard/` | **The Android keyboard**, ready to add to an app |
+| `ios/SecureKeyboard/` | **The iPhone keyboard**, ready to add to an app |
+| `bank-server-example/` | How the bank's server opens what was typed |
+| `docs/ADD_TO_YOUR_APP.md` | How to add the keyboard, and what it can and cannot protect |
+| `app/src/main/.../ui` | The demo app's screens |
+| `app/src/main/.../security` | The phone's key |
 | `app/src/main/.../bank` | The pretend bank and the attack demonstration |
 | `app/src/test` | Automated tests |
