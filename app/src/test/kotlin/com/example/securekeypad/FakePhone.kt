@@ -102,6 +102,7 @@ class FakeBiometricPrompt {
         callback: BiometricPrompt.AuthenticationCallback,
     ) {
         timesShown++
+        if (waits) return
         if (!fingerMatches) return callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, "Too many tries.")
         val result = BiometricPrompt.AuthenticationResult::class.java
             .getDeclaredConstructor(BiometricPrompt.CryptoObject::class.java, Int::class.java)
@@ -113,6 +114,9 @@ class FakeBiometricPrompt {
     companion object {
         var fingerMatches = true
         var timesShown = 0
+
+        /** Leaves the prompt open, as if nobody has touched the sensor yet. */
+        var waits = false
     }
 }
 

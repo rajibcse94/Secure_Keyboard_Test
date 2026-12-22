@@ -55,6 +55,100 @@ class DemoBankTest {
         assertEquals(Decision.APPROVED, pay(DemoBank.DEMO_PIN))
     }
 
+    private fun send(dollars: Long, pin: String? = DemoBank.DEMO_PIN, account: String = "0000-3333"): Decision {
+        val request = bank.startPayment(Payment("Demo Friend", account, dollars * 100))
+        val sealed = pin?.let { typed(it, request.nonce).take() }
+        return bank.approve(request.id, sealed, sign(phone, DemoBank.approvalMessage(request, sealed)))
+    }
+
+    /** Makes the recipient a known one. */
+    private fun payOnceAndWaitADay() {
+        assertEquals(Decision.APPROVED, send(1))
+        time += DemoBank.DAY_MS
+    }
+
+    @Test fun largePaymentToANewRecipientIsHeldThenSent() {
+        assertEquals(Decision.HELD, send(301))
+        assertEquals(12_199_00L, bank.balanceCents)
+        time += DemoBank.DAY_MS - 1
+        assertEquals(1, bank.heldPayments.size)
+        time += 1
+        assertEquals(0, bank.heldPayments.size)
+        assertEquals(12_199_00L, bank.balanceCents)
+        assertEquals("Payment sent: Demo Friend", bank.alerts.first())
+        assertFalse(bank.cancelHeld("already sent"))
+    }
+
+    @Test fun smallPaymentsToANewRecipientAddUp() {
+        repeat(3) { assertEquals(Decision.APPROVED, send(100)) }
+        assertEquals(Decision.HELD, send(1))
+        assertEquals("another new recipient shares the limit", Decision.HELD, send(1, account = "0000-2222"))
+    }
+
+    @Test fun knownRecipientIsPaidAtOnceUpToTheDailyLimit() {
+        payOnceAndWaitADay()
+        assertEquals(Decision.APPROVED, send(5_000))
+        assertEquals(Decision.OVER_DAILY_LIMIT, send(1))
+        time += DemoBank.DAY_MS
+        assertEquals(Decision.APPROVED, send(5_000))
+        time += DemoBank.DAY_MS
+        assertEquals(Decision.NOT_ENOUGH_MONEY, send(5_000))
+    }
+
+    @Test fun largePaymentWithoutAPinIsHeldEvenForAKnownRecipient() {
+        payOnceAndWaitADay()
+        assertEquals(Decision.APPROVED, send(300, pin = null))
+        assertEquals(Decision.HELD, send(1, pin = null))
+        assertEquals(Decision.APPROVED, send(1_000))
+    }
+
+    @Test fun everyPaymentIsHeldForADayAfterThePhoneIsReplaced() {
+        payOnceAndWaitADay()
+        bank.registerDevice(phone.public)
+        assertEquals("registering the same phone changes nothing", Decision.APPROVED, send(1))
+        val other = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        bank.registerDevice(other.public)
+        assertEquals(Decision.UNKNOWN_DEVICE, pay(DemoBank.DEMO_PIN))
+        assertEquals(Decision.HELD, pay(DemoBank.DEMO_PIN, signer = other))
+        time += DemoBank.DAY_MS
+        assertEquals(Decision.APPROVED, pay(DemoBank.DEMO_PIN, signer = other))
+    }
+
+    @Test fun cancellingAHeldPaymentReturnsTheMoneyOnce() {
+        assertEquals(Decision.HELD, send(4_000))
+        val id = bank.heldPayments.single().id
+        assertTrue(bank.cancelHeld(id))
+        assertFalse(bank.cancelHeld(id))
+        assertEquals(12_500_00L, bank.balanceCents)
+        time += DemoBank.DAY_MS
+        assertEquals(12_500_00L, bank.balanceCents)
+    }
+
+    @Test fun freezingStopsEverythingAndCancelsHeldPayments() {
+        send(4_000)
+        val request = bank.startPayment(Payment("Demo Friend", "0000-3333", 100))
+        bank.freeze()
+        assertEquals(12_500_00L, bank.balanceCents)
+        assertEquals(Decision.FROZEN, bank.approve(request.id, null, ByteArray(0)))
+        assertEquals(Decision.FROZEN, send(1))
+        assertFalse(bank.login(typed(DemoBank.DEMO_PASSWORD, bank.startLogin()).take()))
+        assertFalse(bank.registerLoginKey(phone.public))
+    }
+
+    @Test fun passwordLocksAfterTooManyWrongTries() {
+        repeat(DemoBank.MAX_WRONG_PASSWORDS - 1) { bank.login(typed("wrong", bank.startLogin()).take()) }
+        assertTrue(bank.login(typed(DemoBank.DEMO_PASSWORD, bank.startLogin()).take()))
+        repeat(DemoBank.MAX_WRONG_PASSWORDS) { bank.login(typed("wrong", bank.startLogin()).take()) }
+        assertFalse(bank.login(typed(DemoBank.DEMO_PASSWORD, bank.startLogin()).take()))
+    }
+
+    @Test fun loginKeyCannotBeReplaced() {
+        assertTrue(bank.registerLoginKey(phone.public))
+        val other = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        assertFalse(bank.registerLoginKey(other.public))
+        assertFalse(bank.loginWithPhone(sign(other, DemoBank.loginMessage(bank.startLogin()))))
+    }
+
     @Test fun oldRequestExpires() =
         assertEquals(Decision.EXPIRED_OR_USED, pay(DemoBank.DEMO_PIN, delay = DemoBank.REQUEST_LIFETIME_MS + 1))
 
@@ -79,7 +173,7 @@ class DemoBankTest {
 
     @Test fun simulatedAttacksAreAllBlocked() {
         val results = AttackSimulator.run()
-        assertEquals(6, results.size)
+        assertEquals(11, results.size)
         results.forEach { assertNotNull(it.attack, it.blockedBecause) }
     }
 

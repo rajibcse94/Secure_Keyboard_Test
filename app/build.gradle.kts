@@ -10,8 +10,15 @@ android {
         applicationId = "com.example.securekeypad"
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1-demo"
+        versionCode = 3
+        versionName = "1.2-demo"
+    }
+    buildTypes {
+        release {
+            // Unlike a debug build, nobody with a cable can attach a debugger to this one and read its memory.
+            // It uses the test signing key. A real app needs its own private key.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
