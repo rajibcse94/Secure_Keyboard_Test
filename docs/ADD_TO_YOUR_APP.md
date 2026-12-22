@@ -69,6 +69,15 @@ In SwiftUI, wrap it in a `UIViewRepresentable`.
 
 *Drawn by the keyboard itself on an iPhone simulator, not a photo of a real iPhone.*
 
+## Easy or strongest
+
+`Strength.EASY` (`.easy` on iPhone) is the default. PIN digits get new places each time and stay still while typing. Letters
+are in their normal places.
+
+`Strength.STRONGEST` (`.strongest`) moves PIN digits after every tap and mixes up the letters. It is slower to use. It helps against someone
+who can tell where the finger lands but cannot see the screen, for example from the phone's motion sensors. In easy mode such a
+person could learn a password, but for a PIN only whether a digit was repeated.
+
 ## 4. Flutter and React Native
 
 Use the same two native keyboards through a platform view (Flutter) or a native component (React Native). Pass only the
@@ -85,7 +94,7 @@ Also ask Google and Apple whether the phone and app can be trusted. An app canno
 - **iPhone:** [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity). Sign
   the SHA-256 of the sealed bytes.
 
-A stolen PIN should not be enough. Also require the registered phone's key and a fresh fingerprint or face, as the demo app does.
+A stolen PIN should not be enough. Also require the registered phone's key and a fresh fingerprint or face, as the demo app does in `DeviceKey` and `MainActivity`.
 
 ## 6. What is protected on each phone
 
@@ -94,7 +103,7 @@ A stolen PIN should not be enough. Also require the registered phone's key and a
 | Keyboard app that records typing | The phone's keyboard is never used | Same |
 | Screenshot or recording | Black picture | **Apple gives no way to block a screenshot.** The picture shows shuffled keys but not which one was pressed. Recording, mirroring or sharing removes the keys |
 | iPhone Mirroring to a Mac | Not applicable | **Cannot be detected for certain.** Apple has said there is no way to check for it |
-| Seeing where you tap | Keys move after every digit, and "Show taps" stops the keyboard | Keys move after every digit |
+| Seeing where you tap | PIN digits are in new places each time, and "Show taps" stops the keyboard. See "Easy or strongest" | PIN digits are in new places each time |
 | Another app that reads the screen | Stops for apps that are not a real accessibility tool from the phone maker or Play Store | iOS does not allow such apps |
 | Another app drawn on top | Hidden on Android 12+, covered touches are refused | iOS does not allow such apps |
 | Software that taps for the hacker | Refused | iOS does not allow such apps |
@@ -111,8 +120,6 @@ Other limits:
 - **Android 7 to 9** report a touch as covered only when the finger is on the covered part.
 - **Android 7 to 13** hide the keys from TalkBack too, so blind customers need another way, such as a fingerprint.
 - Accessibility tools from other stores are refused by default. Add a store with `SecurityPolicy(trustedStores = …)`.
-- A password keyboard keeps its letters in place until the password is finished. `MoveKeys.AFTER_EVERY_KEY` also hides
-  repeated letters, but it is slow to use.
 - Only English letters, digits and common symbols can be typed.
 
 ## 7. What has been tested
