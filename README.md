@@ -1,7 +1,15 @@
 # Secure Keypad Demo (Android 11 and newer)
 
 A pretend bank app with fake data and no internet permission. It shows how a financial app can hide a
-password or PIN while it is typed, and make a stolen PIN useless.
+password or PIN while it is typed, and make a stolen password or PIN useless.
+
+**New in version 1.1**
+
+- **Log in without a password.** Your fingerprint or face unlocks a secret key inside the phone. Once this
+  is set up, the bank refuses the password, even the correct one.
+- **Pay without typing a PIN.** Blind customers who cannot use the keypad on Android 11 to 13 can approve
+  with a fingerprint or face.
+- **Each character is encrypted as it is pressed.** The app has no key that can open it again.
 
 **[Download the app (APK, 2.6 MB)](download/SecureKeypadDemo.apk?raw=true)** ·
 [See the demo](#see-the-demo) · [App screens](#app-screens) · [Install and try it](#install-and-try-it) ·
@@ -24,7 +32,7 @@ app, then a secure app.
 | Last digit typed | Shows for a moment | Always hidden |
 | Digit positions | Always the same | Shuffled every time |
 | Hacker's view of the screen | Everything | Black |
-| Needed to pay | PIN only | PIN, this phone, and a fingerprint or face |
+| Needed to pay | PIN only | This phone and a fingerprint or face, with the PIN or without it |
 
 **Try the simulation yourself:** open [docs/preview.html](docs/preview.html), press the download button
 at the top right of the file, then open the downloaded file in any browser.
@@ -34,13 +42,17 @@ at the top right of the file, then open the downloaded file in any browser.
 These pictures were drawn by the app's own code in an Android test tool on a computer, not taken on a
 phone. On a phone, the secure app is designed to block screenshots of itself.
 
-| 1. Start | 2. Password | 3. Home |
+| 1. Start | 2. Log in without a password | 3. Or with the password |
 |---|---|---|
-| ![Start screen with the fake password and PIN](docs/images/app-welcome.png) | ![Password screen with the app's own keyboard and four dots](docs/images/app-password.png) | ![Home screen with a fake balance](docs/images/app-home.png) |
+| ![Start screen with a button to log in without a password](docs/images/app-welcome.png) | ![Setup screen explaining that password login will be switched off](docs/images/app-phone-login.png) | ![Password screen with the app's own keyboard and four dots](docs/images/app-password.png) |
 
-| 4. Fake payment | 5. Secure PIN | 6. Stolen PIN blocked |
+| 4. Home | 5. Fake payment, with or without a PIN | 6. Secure PIN |
 |---|---|---|
-| ![Payment form](docs/images/app-payment.png) | ![PIN screen with shuffled digits and three dots](docs/images/app-pin.png) | ![Three attacks with the correct PIN, all blocked](docs/images/app-attacks.png) |
+| ![Home screen with a fake balance](docs/images/app-home.png) | ![Payment form with buttons to continue with a PIN or without one](docs/images/app-payment.png) | ![PIN screen with shuffled digits and three dots](docs/images/app-pin.png) |
+
+| 7. Paid without typing a PIN | 8. Stolen password and PIN blocked |
+|---|---|
+| ![Payment approved with no PIN typed or sent](docs/images/app-no-pin.png) | ![Six attacks with the correct password and PIN, all blocked](docs/images/app-attacks.png) |
 
 The app also has an ordinary PIN screen with no protection, so you can compare. It uses the phone's
 normal keyboard, which is not in this picture.
@@ -51,15 +63,20 @@ normal keyboard, which is not in this picture.
 
 You need a phone with Android 11 or newer, and a fingerprint or secure face unlock set up.
 
+**If you installed version 1.0, uninstall it first.** Android will not install this version over it.
+
 1. On the phone, open this page and tap
    **[Download the app](download/SecureKeypadDemo.apk?raw=true)**.
 2. Open the downloaded file. If Android asks, allow your browser to install apps, then tap **Install**.
    Android may warn you because the app is not from the Play Store.
-3. Tap **Log in** and type the fake password `Demo@123`.
-4. Tap **Send a fake payment**, then **Continue**, and type the fake PIN `482615`.
-5. Approve with your fingerprint or face.
-6. Tap **See what a hacker with your PIN can do** to watch three attacks get blocked.
-7. Go back to the start and open **Compare with an ordinary PIN screen**. Take a screenshot there, then
+3. To try the password keyboard, tap **Log in with the demo password** and type `Demo@123`. Then go back
+   to the start.
+4. Tap **Log in without a password**, then **Set up and log in**, and use your fingerprint or face.
+5. Tap **Send a fake payment**, then **Continue with PIN**, and type the fake PIN `482615`. Approve with
+   your fingerprint or face.
+6. Send another one with **Continue without typing a PIN**.
+7. Tap **See what a hacker with your PIN can do** to watch six attacks get blocked.
+8. Go back to the start and open **Compare with an ordinary PIN screen**. Take a screenshot there, then
    try one on the secure screen.
 
 The app is a test build. Turn off the "install apps" permission for your browser afterwards, and
@@ -71,12 +88,15 @@ uninstall the app when you are done.
 |---|---|---|
 | Screenshots, recording, casting | `FLAG_SECURE` | All |
 | Seeing keys pressed | Own keypad with no highlight, sound or vibration, and shuffled digits | All |
+| Someone watching you type the password | Log in without one, so nothing is typed | All |
+| Malware reading the app's memory | Each character is encrypted for the bank as it is pressed | All |
 | Malicious keyboard | The system keyboard is never opened for a secret | All |
 | Windows drawn on top | Covered touches are ignored | All |
 | Windows drawn on top | Other apps' overlays are hidden | 12+ |
 | Accessibility malware | Keys are hidden from all services | 11 to 13 |
 | Accessibility malware | Keys are readable only by declared accessibility tools | 14+ |
 | Someone recording or controlling the phone | The keypad does not open | Service check 12+, recording check 15+ |
+| Stolen password | Refused once login without a password is set up | All |
 | Stolen PIN | Bank also needs this phone's hardware key and a fresh fingerprint or face | All |
 
 ## Limits
@@ -84,10 +104,19 @@ uninstall the app when you are done.
 - This demo has not yet been checked on a real phone. Fingerprint or face approval, the hardware key and
   black screenshots still need that check.
 - On a rooted or fully compromised phone, no app can guarantee that typing stays hidden.
-- On Android 11 to 13 the keypad does not work with TalkBack. A real app needs another safe route for
-  blind customers.
-- Password letters keep their usual places. Only digits are shuffled.
-- The PIN is held in memory until OK is pressed, then encrypted and erased.
+- **Login without a password is a stand-in, not a real passkey.** It works in a similar way, but a real
+  passkey needs the bank's own website and server
+  ([Android's requirements](https://developer.android.com/identity/credential-manager/prerequisites)).
+  This app has no internet connection. The setup lasts until the app is closed.
+- **Blind customers:** on Android 11 to 13 the keypad still does not work with TalkBack, but they can now
+  log in and pay without it. They need a fingerprint or secure face unlock. This has not yet been tried
+  with TalkBack on a real phone.
+- **Paying without a PIN is one check fewer.** Anyone whose fingerprint or face is saved on the phone could
+  approve. A real bank should let each customer choose, and could set a lower payment limit.
+- **Password letters keep their usual places.** Only digits are shuffled. Logging in without a password
+  avoids this.
+- **Encrypting each character shortens the risk but cannot remove it.** The character still exists for a
+  moment while its key is pressed, and Android may leave small traces in memory.
 - A real bank must keep `DemoBank` on its server, check key attestation and device integrity, verify
   identity before registering a phone, and have the whole design independently security tested.
 

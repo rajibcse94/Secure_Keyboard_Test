@@ -16,22 +16,24 @@ import java.security.SecureRandom
 /**
  * A keypad drawn by the app itself, so the phone's keyboard never sees the secret.
  *
- * The typed characters stay inside this view. The rest of the app is only told how many there are,
- * and gets the result already encrypted.
+ * Each character is encrypted for the bank as its key is pressed. The rest of the app is only told
+ * how many there are, and gets the encrypted result.
  */
 @SuppressLint("ViewConstructor")
 class SecureKeypadView(
     context: Context,
     private val mode: Mode,
+    sealer: SecretSealer,
+    newNonce: () -> ByteArray,
     private val onLengthChanged: (Int) -> Unit,
     private val onDone: () -> Unit,
     private val onCoveredTouch: () -> Unit,
 ) : LinearLayout(context) {
 
-    enum class Mode(val maxLength: Int) { PIN(6), PASSWORD(32) }
+    enum class Mode(val maxLength: Int) { PIN(6), PASSWORD(SecretSealer.MAX_CHARACTERS) }
 
     private val random = SecureRandom()
-    private val secret = SecretBuffer(mode.maxLength)
+    private val secret = SecretBuffer(mode.maxLength, sealer, newNonce)
     private var digitRow = KeyLayout.shuffledDigits(random)
     private var upperCase = false
     private var symbols = false
@@ -49,14 +51,15 @@ class SecureKeypadView(
             setAccessibilityDataSensitive(ACCESSIBILITY_DATA_SENSITIVE_YES)
         } else {
             // Older phones cannot tell TalkBack from malware, so no service can read the keys.
+            // Blind customers can log in and pay without this keypad.
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         showKeys()
     }
 
-    /** Encrypts what was typed for the bank, erases it, and moves the digits. */
-    fun seal(sealer: SecretSealer, nonce: ByteArray): ByteArray {
-        val sealed = secret.sealAndWipe(sealer, nonce)
+    /** Hands over the encrypted characters, forgets them, and moves the digits. */
+    fun take(): ByteArray {
+        val sealed = secret.take()
         reset()
         return sealed
     }
