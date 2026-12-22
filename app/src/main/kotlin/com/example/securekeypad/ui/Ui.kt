@@ -52,7 +52,7 @@ class Page(context: Context) : ScrollView(context) {
         return view
     }
 
-    fun title(text: String) = add(label(text, 26f, bold = true))
+    fun title(text: String) = add(label(text, 26f, bold = true).apply { isAccessibilityHeading = true })
 
     fun body(text: String, color: Int = Palette.MUTED) = add(label(text, 16f, color = color), 8)
 

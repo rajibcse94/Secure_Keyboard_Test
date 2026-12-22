@@ -1,10 +1,13 @@
 package com.example.securekeypad
 
+import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
+import android.widget.Button
 import android.widget.TextView
 import com.example.securekeypad.bank.DemoBank
 import com.example.securekeypad.ui.MainActivity
@@ -12,6 +15,7 @@ import com.example.securekeypad.ui.SecureKeypadView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,7 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30, 34, 36])
+@Config(sdk = [30, 34, 36], shadows = [FakeBiometricPrompt::class, FakeBiometricManager::class])
 class MainActivityTest {
     private val controller by lazy { Robolectric.buildActivity(MainActivity::class.java).setup() }
     private val activity get() = controller.get()
@@ -33,6 +37,13 @@ class MainActivityTest {
         "android.permission.HIDE_OVERLAY_WINDOWS",
         "android.permission.DETECT_SCREEN_RECORDING",
     )
+
+    @Before fun addAFingerprint() {
+        FakeKeyStore.install()
+        FakeBiometricPrompt.fingerMatches = true
+        FakeBiometricPrompt.timesShown = 0
+        FakeBiometricManager.fingerprintAdded = true
+    }
 
     private fun views(root: View = activity.window.decorView): List<View> =
         listOf(root) + ((root as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { views(g.getChildAt(it)) } }.orEmpty())
@@ -59,7 +70,7 @@ class MainActivityTest {
         assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
 
     @Test fun demoPasswordLogsInThroughTheKeypadAndIsNeverShown() {
-        tap("Log in")
+        tap("Log in with the demo password")
         for (char in DemoBank.DEMO_PASSWORD) {
             when {
                 char.isUpperCase() -> { tap("⇧"); tap(char.toString()); tap("⇧") }
@@ -73,14 +84,14 @@ class MainActivityTest {
     }
 
     @Test fun wrongPasswordIsRejected() {
-        tap("Log in")
+        tap("Log in with the demo password")
         tap("a")
         tap("OK")
         assertNotNull(find("Wrong password. Try again."))
     }
 
     @Test fun leavingTheAppErasesWhatWasTyped() {
-        tap("Log in")
+        tap("Log in with the demo password")
         tap("a")
         assertEquals(1, keypad().length)
         controller.pause().stop()
@@ -88,10 +99,90 @@ class MainActivityTest {
     }
 
     @Test fun touchesAreIgnoredWhileTheKeypadIsCovered() {
-        tap("Log in")
+        tap("Log in with the demo password")
         assertTrue(touch(0))
         assertFalse(touch(MotionEvent.FLAG_WINDOW_IS_OBSCURED))
         assertFalse(touch(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED))
         assertNotNull(find("Something is covering the screen. Close it to continue."))
+    }
+
+    private fun logInWithPhone() {
+        tap("Log in without a password")
+        tap("Set up and log in")
+        assertNotNull(find("Hello, demo customer"))
+    }
+
+    private fun typePin(pin: String) = pin.forEach { tap(it.toString()) }
+
+    @Test fun phoneLoginNeedsNoTypingAndSwitchesThePasswordOff() {
+        logInWithPhone()
+        assertEquals(setOf("login"), FakeKeyStore.keys.keys)
+        activity.onBackPressed()
+        assertNull(find("Log in with the demo password"))
+        tap("Log in without a password")
+        assertNotNull(find("Hello, demo customer"))
+        assertEquals(2, FakeBiometricPrompt.timesShown)
+    }
+
+    @Test fun phoneLoginIsNotSetUpIfTheFingerprintFails() {
+        FakeBiometricPrompt.fingerMatches = false
+        tap("Log in without a password")
+        tap("Set up and log in")
+        assertNotNull(find("Not logged in"))
+        tap("Back to start")
+        assertNotNull(find("Log in with the demo password"))
+    }
+
+    @Test fun startingAgainBringsThePasswordBack() {
+        logInWithPhone()
+        activity.onBackPressed()
+        tap("Start the demo again")
+        assertNotNull(find("Log in with the demo password"))
+    }
+
+    @Test fun paymentWithoutAPinNeverOpensTheKeypad() {
+        logInWithPhone()
+        tap("Send a fake payment")
+        tap("Continue without typing a PIN")
+        assertNotNull(find("Payment approved"))
+        assertEquals(setOf("login", "payment-approval"), FakeKeyStore.keys.keys)
+    }
+
+    @Test fun paymentWithoutAPinIsRefusedIfTheFingerprintFails() {
+        logInWithPhone()
+        FakeBiometricPrompt.fingerMatches = false
+        tap("Send a fake payment")
+        tap("Continue without typing a PIN")
+        assertNotNull(find("Payment not approved"))
+    }
+
+    @Test fun paymentWithThePinWorksAfterAWrongTry() {
+        logInWithPhone()
+        tap("Send a fake payment")
+        tap("Continue with PIN")
+        typePin("000000")
+        tap("OK")
+        assertNotNull(find("Wrong PIN. Try again."))
+        typePin(DemoBank.DEMO_PIN)
+        tap("OK")
+        assertNotNull(find("Payment approved"))
+    }
+
+    @Test fun blindCustomersAreOfferedPaymentWithoutAPinFirstWhenTheKeypadIsHidden() {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        logInWithPhone()
+        tap("Send a fake payment")
+        val choices = views().filterIsInstance<Button>().map { it.text.toString() }.filter { it.startsWith("Continue") }
+        val keypadIsHidden = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        assertEquals(if (keypadIsHidden) "Continue without typing a PIN" else "Continue with PIN", choices.first())
+        assertEquals(2, choices.size)
+    }
+
+    @Test fun phoneWithoutAFingerprintExplainsWhatIsNeeded() {
+        FakeBiometricManager.fingerprintAdded = false
+        tap("Log in without a password")
+        assertNotNull(find("Fingerprint or face needed"))
+        tap("Back")
+        assertNotNull(find("Secure Keypad Demo"))
     }
 }

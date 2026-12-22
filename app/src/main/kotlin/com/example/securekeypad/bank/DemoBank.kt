@@ -41,17 +41,33 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     private val pending = mutableMapOf<String, Pair<PaymentRequest, Long>>()
     private var loginNonce: ByteArray? = null
     private var deviceKey: PublicKey? = null
+    private var loginKey: PublicKey? = null
     private var wrongPins = 0
 
     val sealer = SecretSealer(bankKeys.public)
 
     fun startLogin(): ByteArray = randomBytes(SecretSealer.NONCE_BYTES).also { loginNonce = it }
 
+    val passwordLoginIsOff get() = loginKey != null
+
+    /** Always refused once the customer has set up login without a password. */
     fun login(sealedPassword: ByteArray): Boolean {
-        val nonce = loginNonce ?: return false
-        loginNonce = null
-        return matches(sealedPassword, nonce, passwordHash)
+        val nonce = takeLoginNonce() ?: return false
+        return !passwordLoginIsOff && matches(sealedPassword, nonce, passwordHash)
     }
+
+    /** Login with no password. The registered phone signs the bank's one-time number instead. */
+    fun loginWithPhone(signature: ByteArray): Boolean {
+        val nonce = takeLoginNonce() ?: return false
+        return isSignedBy(loginKey, loginMessage(nonce), signature)
+    }
+
+    /** A real bank must check who the customer is before it accepts a new phone. */
+    fun registerLoginKey(key: PublicKey) {
+        loginKey = key
+    }
+
+    private fun takeLoginNonce() = loginNonce.also { loginNonce = null }
 
     fun registerDevice(key: PublicKey) {
         deviceKey = key
@@ -63,13 +79,19 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         return request
     }
 
-    /** Checks the phone's signature first, so a stranger cannot even use up PIN attempts. */
-    fun approve(requestId: String, sealedPin: ByteArray, signature: ByteArray): Decision {
+    /**
+     * Checks the phone's signature first, so a stranger cannot even use up PIN attempts.
+     *
+     * [sealedPin] is null when the customer approves without a PIN. The signature covers that choice,
+     * so an approval that was given with a PIN cannot be passed off as one without.
+     */
+    fun approve(requestId: String, sealedPin: ByteArray?, signature: ByteArray): Decision {
         val (request, expiresAt) = pending.remove(requestId) ?: return Decision.EXPIRED_OR_USED
         if (now() > expiresAt) return Decision.EXPIRED_OR_USED
         // The bank rebuilds the message from its own record, so a changed amount or recipient fails.
-        if (!isSignedByDevice(approvalMessage(request, sealedPin), signature)) return Decision.UNKNOWN_DEVICE
+        if (!isSignedBy(deviceKey, approvalMessage(request, sealedPin), signature)) return Decision.UNKNOWN_DEVICE
         if (wrongPins >= MAX_WRONG_PINS) return Decision.LOCKED
+        if (sealedPin == null) return Decision.APPROVED
         if (!matches(sealedPin, request.nonce, pinHash)) {
             wrongPins++
             return if (wrongPins >= MAX_WRONG_PINS) Decision.LOCKED else Decision.WRONG_PIN
@@ -78,8 +100,8 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         return Decision.APPROVED
     }
 
-    private fun isSignedByDevice(message: ByteArray, signature: ByteArray): Boolean {
-        val key = deviceKey ?: return false
+    private fun isSignedBy(key: PublicKey?, message: ByteArray, signature: ByteArray): Boolean {
+        if (key == null) return false
         return try {
             Signature.getInstance(DeviceKey.ALGORITHM).run {
                 initVerify(key)
@@ -92,24 +114,20 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
     }
 
     private fun matches(sealed: ByteArray, nonce: ByteArray, expectedHash: ByteArray): Boolean {
-        val opened = try {
-            SecretSealer.open(sealed, bankKeys.private)
+        val secret = try {
+            SecretSealer.open(sealed, bankKeys.private, nonce)
         } catch (_: GeneralSecurityException) {
             return false
         }
-        val secret = opened.copyOfRange(nonce.size, opened.size)
         try {
-            return MessageDigest.isEqual(opened.copyOf(nonce.size), nonce) &&
-                MessageDigest.isEqual(hash(secret), expectedHash)
+            return MessageDigest.isEqual(hash(secret), expectedHash)
         } finally {
-            opened.fill(0)
             secret.fill(0)
         }
     }
 
     private fun hash(secret: ByteArray): ByteArray {
         val chars = CharArray(secret.size) { secret[it].toInt().toChar() }
-        if (chars.isEmpty()) return ByteArray(0)
         val spec = PBEKeySpec(chars, salt, 20_000, 256)
         try {
             return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
@@ -127,18 +145,23 @@ class DemoBank(private val now: () -> Long = System::currentTimeMillis) {
         const val MAX_WRONG_PINS = 3
         const val REQUEST_LIFETIME_MS = 2 * 60 * 1000L
 
-        /** Exactly what the phone signs: this request, amount, recipient and encrypted PIN. */
-        fun approvalMessage(request: PaymentRequest, sealedPin: ByteArray): ByteArray {
+        /** What the phone signs to log in. The label stops it being used as a payment approval. */
+        fun loginMessage(nonce: ByteArray): ByteArray = "login-v1".toByteArray() + nonce
+
+        /** Exactly what the phone signs: this request, amount, recipient and encrypted PIN, if any. */
+        fun approvalMessage(request: PaymentRequest, sealedPin: ByteArray?): ByteArray {
             val out = ByteArrayOutputStream()
             DataOutputStream(out).run {
-                writeUTF("payment-approval-v1")
+                writeUTF(if (sealedPin == null) "payment-approval-without-pin-v2" else "payment-approval-v2")
                 writeUTF(request.id)
                 write(request.nonce)
                 writeUTF(request.payment.recipient)
                 writeUTF(request.payment.account)
                 writeLong(request.payment.amountCents)
-                writeInt(sealedPin.size)
-                write(sealedPin)
+                if (sealedPin != null) {
+                    writeInt(sealedPin.size)
+                    write(sealedPin)
+                }
             }
             return out.toByteArray()
         }

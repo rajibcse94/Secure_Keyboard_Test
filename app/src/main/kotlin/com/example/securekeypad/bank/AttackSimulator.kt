@@ -1,61 +1,88 @@
 package com.example.securekeypad.bank
 
 import com.example.securekeypad.security.DeviceKey
+import com.example.securekeypad.security.SecretBuffer
+import com.example.securekeypad.security.SecretSealer
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
-class AttackResult(val attack: String, val decision: Decision)
+/** [blockedBecause] is null if the attack worked. */
+class AttackResult(val attack: String, val blockedBecause: String?)
 
 /**
- * Runs real attacks against a separate copy of the demo bank. In each one the hacker already knows
- * the correct PIN. Software keys stand in for the owner's phone and the hacker's phone.
+ * Runs real attacks against a separate copy of the demo bank. The hacker already knows the correct
+ * password and PIN. Software keys stand in for the owner's phone and the hacker's phone.
  */
 object AttackSimulator {
     private val payment = Payment("Demo Electricity", "0000-1111", 25_00)
 
     fun run(): List<AttackResult> {
         val ownerPhone = newPhone()
+        val ownerLogin = newPhone()
         val hackerPhone = newPhone()
-        val bank = DemoBank().apply { registerDevice(ownerPhone.public) }
+        val bank = DemoBank().apply {
+            registerDevice(ownerPhone.public)
+            registerLoginKey(ownerLogin.public)
+        }
+
+        val stolenPassword = bank.login(type(bank, DemoBank.DEMO_PASSWORD, bank.startLogin()))
+
+        val loginFromOtherPhone = bank.loginWithPhone(sign(hackerPhone, DemoBank.loginMessage(bank.startLogin())))
 
         val fromOtherPhone = bank.startPayment(payment).let { request ->
-            val pin = sealPin(bank, request)
-            bank.approve(request.id, pin, sign(hackerPhone, request, pin))
+            val pin = type(bank, DemoBank.DEMO_PIN, request.nonce)
+            bank.approve(request.id, pin, approve(hackerPhone, request, pin))
+        }
+
+        val withoutPinFromOtherPhone = bank.startPayment(payment).let { request ->
+            bank.approve(request.id, null, approve(hackerPhone, request, null))
         }
 
         val changedRecipient = run {
             val altered = bank.startPayment(Payment("Hacker", "6666-6666", 9_000_00))
             val shownToOwner = PaymentRequest(altered.id, altered.nonce, payment)
-            val pin = sealPin(bank, altered)
-            bank.approve(altered.id, pin, sign(ownerPhone, shownToOwner, pin))
+            val pin = type(bank, DemoBank.DEMO_PIN, altered.nonce)
+            bank.approve(altered.id, pin, approve(ownerPhone, shownToOwner, pin))
         }
 
         val replayed = bank.startPayment(payment).let { request ->
-            val pin = sealPin(bank, request)
-            val signature = sign(ownerPhone, request, pin)
+            val pin = type(bank, DemoBank.DEMO_PIN, request.nonce)
+            val signature = approve(ownerPhone, request, pin)
             check(bank.approve(request.id, pin, signature) == Decision.APPROVED)
             bank.approve(request.id, pin, signature)
         }
 
         return listOf(
-            AttackResult("Uses your correct PIN on another phone", fromOtherPhone),
-            AttackResult("Changes the amount and recipient after you approve", changedRecipient),
-            AttackResult("Sends your approved payment a second time", replayed),
+            login("Logs in with your correct password", stolenPassword, "Password login is off for this account"),
+            login("Logs in without a password from another phone", loginFromOtherPhone, "Not your registered phone"),
+            payment("Uses your correct PIN on another phone", fromOtherPhone),
+            payment("Skips the PIN and pays from another phone", withoutPinFromOtherPhone),
+            payment("Changes the amount and recipient after you approve", changedRecipient),
+            payment("Sends your approved payment a second time", replayed),
         )
     }
+
+    private fun login(attack: String, worked: Boolean, reason: String) =
+        AttackResult(attack, if (worked) null else reason)
+
+    private fun payment(attack: String, decision: Decision) =
+        AttackResult(attack, if (decision == Decision.APPROVED) null else decision.message)
 
     private fun newPhone(): KeyPair =
         KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
-    private fun sealPin(bank: DemoBank, request: PaymentRequest) =
-        bank.sealer.seal(DemoBank.DEMO_PIN.toByteArray(), request.nonce)
+    private fun type(bank: DemoBank, secret: String, nonce: ByteArray): ByteArray =
+        SecretBuffer(SecretSealer.MAX_CHARACTERS, bank.sealer) { nonce }.apply { secret.forEach(::append) }.take()
 
-    private fun sign(phone: KeyPair, request: PaymentRequest, sealedPin: ByteArray): ByteArray =
+    private fun approve(phone: KeyPair, request: PaymentRequest, sealedPin: ByteArray?) =
+        sign(phone, DemoBank.approvalMessage(request, sealedPin))
+
+    private fun sign(phone: KeyPair, message: ByteArray): ByteArray =
         Signature.getInstance(DeviceKey.ALGORITHM).run {
             initSign(phone.private)
-            update(DemoBank.approvalMessage(request, sealedPin))
+            update(message)
             sign()
         }
 }
