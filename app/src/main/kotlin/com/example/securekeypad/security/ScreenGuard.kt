@@ -2,13 +2,14 @@ package com.example.securekeypad.security
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.database.ContentObserver
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.MotionEvent
+import android.view.InputEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import java.util.function.Consumer
@@ -34,13 +35,21 @@ class ScreenGuard(private val activity: Activity, private val onRiskChanged: () 
 
     /** Call from onStart. Reports a risk that begins while a secret is being typed, not only before. */
     fun startWatching() {
+        val mainHandler = Handler(Looper.getMainLooper())
         val displayListener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = onRiskChanged()
             override fun onDisplayRemoved(displayId: Int) = Unit
             override fun onDisplayChanged(displayId: Int) = Unit
         }
-        displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        displays.registerDisplayListener(displayListener, mainHandler)
         stopActions += { displays.unregisterDisplayListener(displayListener) }
+
+        val debuggingObserver = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean) = onRiskChanged()
+        }
+        val debuggingSetting = Settings.Global.getUriFor(Settings.Global.ADB_ENABLED)
+        activity.contentResolver.registerContentObserver(debuggingSetting, false, debuggingObserver)
+        stopActions += { activity.contentResolver.unregisterContentObserver(debuggingObserver) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val listener = AudioManager.OnModeChangedListener { onRiskChanged() }
@@ -95,10 +104,10 @@ class ScreenGuard(private val activity: Activity, private val onRiskChanged: () 
     )
 
     /**
-     * True for a tap made by software instead of a finger. A real touchscreen has a device number of
-     * 1 or more. Best effort only: a rooted phone, or a computer with USB debugging, can fake it.
+     * True for a tap or key press made by software instead of a person. A real touchscreen or
+     * keyboard has a device number of 1 or more. Best effort only: a rooted phone, or a computer with USB debugging, can fake it.
      */
-    fun isRemoteTouch(event: MotionEvent) = event.deviceId < 1 && !accessibilityToolMayTap()
+    fun isMadeBySoftware(event: InputEvent) = event.deviceId < 1 && !accessibilityToolMayTap()
 
     /** TalkBack and similar tools tap for their users, so their taps are let through. */
     private fun accessibilityToolMayTap() = accessibility.isTouchExplorationEnabled ||

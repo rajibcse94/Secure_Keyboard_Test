@@ -1,10 +1,13 @@
 package com.example.securekeypad
 
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.security.keystore.KeyProperties
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -107,10 +110,14 @@ class MainActivityTest {
 
     @Test fun touchesAreIgnoredWhileTheKeypadIsCovered() {
         tap("Log in with the demo password")
+        tap("a")
         assertTrue(touch(0))
         assertFalse(touch(MotionEvent.FLAG_WINDOW_IS_OBSCURED))
         assertFalse(touch(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED))
-        assertNotNull(find("Something is covering the screen. Close it to continue."))
+        assertEquals("erased at once", 0, keypad().length)
+        settle()
+        assertNotNull(find("Paused to protect you"))
+        assertNotNull(find("Another app is covering the screen."))
     }
 
     private fun logInWithPhone() {
@@ -214,7 +221,195 @@ class MainActivityTest {
         assertNotNull(find("Log in without a password"))
     }
 
-    private fun typePin(pin: String) = pin.forEach { tap(it.toString()) }
+    /** The places of the PIN digits the screen asks for. */
+    private fun askedPositions() = views().filterIsInstance<TextView>().firstNotNullOf { view ->
+        view.text.toString().substringAfter("Type only the ", "").substringBefore(" digits").ifEmpty { null }
+    }.let { text -> Regex("""\d""").findAll(text).map { it.value.toInt() }.toList() }
+
+    /** Types only the digits of [pin] that the screen asks for. */
+    private fun typePin(pin: String) = askedPositions().forEach { tap(pin[it - 1].toString()) }
+
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun openPin() {
+        logInWithPhone()
+        tap("Send a fake payment")
+        tap("Continue with PIN")
+    }
+
+    private fun digitsOnKeys() =
+        views(keypad()).filterIsInstance<TextView>().map { it.text.toString() }.filter { it.singleOrNull()?.isDigit() == true }
+
+    @Test fun pinKeysMoveAfterEveryDigit() {
+        openPin()
+        val layouts = mutableListOf(digitsOnKeys())
+        repeat(3) { tap("7"); layouts += digitsOnKeys() }
+        repeat(3) { tap("⌫") }
+        repeat(3) { tap("7"); layouts += digitsOnKeys() }
+        assertTrue("7 random layouts are never mostly the same", layouts.distinct().size >= 6)
+        layouts.forEach { assertEquals(('0'..'9').map(Char::toString), it.sorted()) }
+    }
+
+    @Test fun pinKeysStayPutForScreenReaderUsersUntilThePinIsSent() {
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+        openPin()
+        val before = digitsOnKeys()
+        tap("7")
+        assertEquals(before, digitsOnKeys())
+    }
+
+    @Test fun onlyTheAskedDigitsCanBeTyped() {
+        openPin()
+        assertEquals(3, askedPositions().size)
+        tap("1")
+        tap("OK")
+        assertNotNull(find("Type all 3 digits."))
+        repeat(5) { tap("1") }
+        assertEquals(3, keypad().length)
+    }
+
+    @Test fun halfTypedPinIsErasedWhenTimeRunsOut() {
+        openPin()
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idleFor(Duration.ofSeconds(60))
+        tap("1")
+        looper.idleFor(Duration.ofSeconds(29))
+        tap("2")
+        assertEquals(2, keypad().length)
+        looper.idleFor(Duration.ofSeconds(1))
+        assertEquals(0, keypad().length)
+        assertNotNull(find("Time ran out, so what you typed was erased. Start again."))
+        typePin(DemoBank.DEMO_PIN)
+        tap("OK")
+        assertNotNull(find("Payment approved"))
+    }
+
+    @Test fun passwordIsErasedWhenTimeRunsOut() {
+        tap("Log in with the demo password")
+        tap("a")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(90))
+        assertEquals(0, keypad().length)
+    }
+
+    @Test fun softwareTapWhileTypingErasesAndCloses() {
+        openPin()
+        tap("1")
+        assertFalse(touch(0, deviceId = -1, on = page()))
+        assertEquals(0, keypad().length)
+        settle()
+        assertNotNull(find("Paused to protect you"))
+    }
+
+    private fun pressEnterOnKey(digit: String, deviceId: Int) {
+        settle() // Keys only reach views that have been laid out.
+        assertTrue(checkNotNull(find(digit)).requestFocus())
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            activity.dispatchKeyEvent(KeyEvent(0, 0, action, KeyEvent.KEYCODE_ENTER, 0, 0, deviceId, 0))
+        }
+        settle()
+    }
+
+    @Test fun softwareKeyPressCannotPressAKeypadKey() {
+        openPin()
+        pressEnterOnKey("1", deviceId = -1)
+        assertNotNull(find("Paused to protect you"))
+    }
+
+    @Test fun softwareBackKeyIsNotMistakenForRemoteControl() {
+        openPin()
+        settle()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            page().dispatchKeyEvent(KeyEvent(0, 0, action, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0))
+        }
+        settle()
+        assertNull(find("Paused to protect you"))
+    }
+
+    @Test fun realKeyboardCanPressAKeypadKey() {
+        openPin()
+        pressEnterOnKey("1", deviceId = 3)
+        assertEquals(1, keypad().length)
+    }
+
+    @Test fun castingThatStartsWhileTypingErasesAndCloses() {
+        openPin()
+        tap("1")
+        val typedInto = keypad()
+        activity.getSystemService(DisplayManager::class.java)
+            .createVirtualDisplay("cast", 400, 800, 160, null, DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION)
+        settle()
+        assertEquals(0, typedInto.length)
+        assertNotNull(find("The screen is being shown on another display."))
+    }
+
+    @Test fun usbDebuggingThatStartsWhileTypingErasesAndCloses() {
+        openPin()
+        tap("1")
+        val typedInto = keypad()
+        Settings.Global.putInt(activity.contentResolver, Settings.Global.ADB_ENABLED, 1)
+        activity.contentResolver.notifyChange(Settings.Global.getUriFor(Settings.Global.ADB_ENABLED), null)
+        settle()
+        assertEquals(0, typedInto.length)
+        assertNotNull(find("Paused to protect you"))
+    }
+
+    @Test fun somethingOpeningOnTopErasesWhatWasTyped() {
+        openPin()
+        tap("1")
+        activity.onWindowFocusChanged(false)
+        assertEquals(0, keypad().length)
+        assertNotNull(find("What you typed was erased. Start again."))
+    }
+
+    @Test fun pressedKeysLookSoundAndFeelTheSame() {
+        openPin()
+        val key = checkNotNull(find("5"))
+        assertFalse(key.background.isStateful)
+        assertFalse(key.textColors.isStateful)
+        assertNull(key.stateListAnimator)
+        assertNull(key.foreground)
+        assertFalse(key.isSoundEffectsEnabled)
+        assertFalse(key.isHapticFeedbackEnabled)
+    }
+
+    @Test fun thePhonesKeyboardIsNeverUsedForASecret() {
+        openPin()
+        assertTrue(views().none { it.onCheckIsTextEditor() })
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, keypad().importantForAutofill)
+    }
+
+    @Test fun keypadIsHiddenFromSpyingAccessibilityApps() {
+        openPin()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertTrue(page().isAccessibilityDataSensitive)
+            assertTrue(checkNotNull(find("5")).isAccessibilityDataSensitive)
+        } else {
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, keypad().importantForAccessibility)
+        }
+    }
+
+    @Test fun paymentKeyNeedsAFreshFingerprintOrFaceEveryTime() {
+        openPin()
+        typePin(DemoBank.DEMO_PIN)
+        tap("OK")
+        val spec = FakeKeyStore.specs.getValue("payment-approval")
+        assertTrue(spec.isUserAuthenticationRequired)
+        assertEquals("no time window after unlocking", 0, spec.userAuthenticationValidityDurationSeconds)
+        assertEquals("screen lock PIN not accepted", KeyProperties.AUTH_BIOMETRIC_STRONG, spec.userAuthenticationType)
+        assertTrue(spec.isInvalidatedByBiometricEnrollment)
+    }
+
+    @Test fun correctPinIsUselessWithoutTheFingerprint() {
+        logInWithPhone()
+        FakeBiometricPrompt.fingerMatches = false
+        tap("Send a fake payment")
+        tap("Continue with PIN")
+        typePin(DemoBank.DEMO_PIN)
+        tap("OK")
+        assertNotNull(find("Payment not approved"))
+        tap("Back to home")
+        assertNotNull(find("$12,500.00"))
+    }
 
     @Test fun phoneLoginNeedsNoTypingAndSwitchesThePasswordOff() {
         logInWithPhone()

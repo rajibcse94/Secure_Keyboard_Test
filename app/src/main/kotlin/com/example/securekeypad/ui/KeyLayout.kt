@@ -10,23 +10,42 @@ sealed interface Key {
     data object Symbols : Key
 }
 
-/** Which key goes where. Digits are shuffled, letters keep their usual places so people can type. */
+/** Which key goes where. Digits, letters and symbols are all shuffled. */
 object KeyLayout {
     fun pin(random: Random): List<List<Key>> {
         val digits = shuffledDigits(random)
         return digits.take(9).chunked(3) + listOf(listOf(Key.Delete, digits[9], Key.Done))
     }
 
-    fun password(digits: List<Key>, upperCase: Boolean, symbols: Boolean): List<List<Key>> {
-        val rows = if (symbols) {
-            listOf("@#$%&*-+=", "!?/:;'\"()", ".,_~^[]")
-        } else {
-            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").map { if (upperCase) it.uppercase() else it }
-        }
-        val letters = rows.map { row -> row.map { Key.Character(it) } }
-        return listOf(digits, letters[0], letters[1], listOf(Key.Shift) + letters[2] + Key.Delete) +
+    fun password(places: PasswordPlaces, upperCase: Boolean, symbols: Boolean): List<List<Key>> {
+        val rows = when {
+            symbols -> places.symbolRows
+            upperCase -> places.letterRows.map { it.uppercase() }
+            else -> places.letterRows
+        }.map(::keys)
+        return listOf(keys(places.digits), rows[0], rows[1], listOf(Key.Shift) + rows[2] + Key.Delete) +
             listOf(listOf(Key.Symbols, Key.Character(' '), Key.Done))
     }
 
-    fun shuffledDigits(random: Random): List<Key> = ('0'..'9').map { Key.Character(it) }.shuffled(random)
+    fun shuffledDigits(random: Random): List<Key> = keys(shuffle("0123456789", random))
+
+    private fun keys(characters: String) = characters.map { Key.Character(it) }
 }
+
+/**
+ * Where each character sits on the password keyboard. One set of places is kept for a whole
+ * password, so a key can be found again after switching between small, capital and symbol keys.
+ */
+class PasswordPlaces(random: Random) {
+    val digits = shuffle("0123456789", random)
+    val letterRows = rows(shuffle("abcdefghijklmnopqrstuvwxyz", random), 10, 9)
+    val symbolRows = rows(shuffle("@#$%&*-+=!?/:;'\"().,_~^[]", random), 9, 9)
+
+    private fun rows(characters: String, first: Int, second: Int) = listOf(
+        characters.take(first),
+        characters.substring(first, first + second),
+        characters.drop(first + second),
+    )
+}
+
+private fun shuffle(characters: String, random: Random) = characters.toList().shuffled(random).joinToString("")

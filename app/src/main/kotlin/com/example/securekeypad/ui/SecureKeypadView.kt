@@ -7,6 +7,7 @@ import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.securekeypad.security.SecretBuffer
@@ -18,23 +19,33 @@ import java.security.SecureRandom
  *
  * Each character is encrypted for the bank as its key is pressed. The rest of the app is only told
  * how many there are, and gets the encrypted result.
+ *
+ * [maxLength] is how many characters can be typed. They are erased if they are not sent within the
+ * mode's time limit, counted from the first one.
  */
 @SuppressLint("ViewConstructor")
 class SecureKeypadView(
     context: Context,
     private val mode: Mode,
+    maxLength: Int,
     sealer: SecretSealer,
     newNonce: () -> ByteArray,
     private val onLengthChanged: (Int) -> Unit,
     private val onDone: () -> Unit,
     private val onCoveredTouch: () -> Unit,
+    private val onTimeUp: () -> Unit,
 ) : LinearLayout(context) {
 
-    enum class Mode(val maxLength: Int) { PIN(6), PASSWORD(SecretSealer.MAX_CHARACTERS) }
+    enum class Mode(val timeLimitMs: Int) { PIN(30_000), PASSWORD(90_000) }
 
     private val random = SecureRandom()
-    private val secret = SecretBuffer(mode.maxLength, sealer, newNonce)
-    private var digitRow = KeyLayout.shuffledDigits(random)
+    private val secret = SecretBuffer(maxLength, sealer, newNonce)
+    private var passwordPlaces = PasswordPlaces(random)
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private val timeUp = Runnable {
+        reset()
+        onTimeUp()
+    }
     private var upperCase = false
     private var symbols = false
 
@@ -57,17 +68,18 @@ class SecureKeypadView(
         showKeys()
     }
 
-    /** Hands over the encrypted characters, forgets them, and moves the digits. */
+    /** Hands over the encrypted characters, forgets them, and moves the keys. */
     fun take(): ByteArray {
         val sealed = secret.take()
         reset()
         return sealed
     }
 
-    /** Erases what was typed and moves the digits to new places. */
+    /** Erases what was typed and moves the keys to new places. */
     fun reset() {
+        removeCallbacks(timeUp)
         secret.wipe()
-        digitRow = KeyLayout.shuffledDigits(random)
+        passwordPlaces = PasswordPlaces(random)
         upperCase = false
         symbols = false
         showKeys()
@@ -75,6 +87,7 @@ class SecureKeypadView(
     }
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(timeUp)
         secret.wipe()
         super.onDetachedFromWindow()
     }
@@ -89,8 +102,11 @@ class SecureKeypadView(
 
     private fun press(key: Key) {
         when (key) {
-            is Key.Character -> secret.append(key.char)
-            Key.Delete -> secret.deleteLast()
+            is Key.Character -> if (secret.append(key.char)) onCharacterAdded()
+            Key.Delete -> {
+                secret.deleteLast()
+                if (length == 0) removeCallbacks(timeUp)
+            }
             Key.Done -> return onDone()
             Key.Shift -> {
                 upperCase = !upperCase
@@ -104,11 +120,21 @@ class SecureKeypadView(
         onLengthChanged(secret.length)
     }
 
+    private fun onCharacterAdded() {
+        if (length == 1) {
+            // People who asked Android for more time get it.
+            val limit = accessibility.getRecommendedTimeoutMillis(mode.timeLimitMs, AccessibilityManager.FLAG_CONTENT_CONTROLS)
+            postDelayed(timeUp, limit.toLong())
+        }
+        // Screen reader users find keys by touch, so for them the digits stay put until the PIN is finished.
+        if (mode == Mode.PIN && !accessibility.isTouchExplorationEnabled) showKeys()
+    }
+
     private fun showKeys() {
         removeAllViews()
         val rows = when (mode) {
             Mode.PIN -> KeyLayout.pin(random)
-            Mode.PASSWORD -> KeyLayout.password(digitRow, upperCase, symbols)
+            Mode.PASSWORD -> KeyLayout.password(passwordPlaces, upperCase, symbols)
         }
         for (row in rows) {
             val rowView = LinearLayout(context)
