@@ -2,7 +2,6 @@ package com.example.securekeypad.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Intent
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricPrompt
@@ -12,12 +11,14 @@ import android.os.CancellationSignal
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.window.OnBackInvokedDispatcher
 import com.example.securekeypad.bank.Answer
 import com.example.securekeypad.bank.DemoBank
 import com.example.securekeypad.security.DeviceKey
 import io.github.rajibcse94.securekeyboard.Risk
 import io.github.rajibcse94.securekeyboard.SecureKeyboardView
+import io.github.rajibcse94.securekeyboard.TextKeyboardView
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import java.security.Signature
@@ -53,9 +54,8 @@ class MainActivity : Activity() {
         button("Type a PIN") { showPin() }
         button("Type a password") { showPassword() }
         option("Strongest mode. Keys move more, so typing is slower.", strongest) { strongest = it }
-        button("Compare with an ordinary keyboard", primary = false) {
-            startActivity(Intent(this@MainActivity, OrdinaryPinActivity::class.java))
-        }
+        button("Type ordinary text", primary = false) { showText() }
+        button("Try to open another keyboard", primary = false) { showOtherKeyboard() }
     }
 
     // Typing
@@ -134,6 +134,28 @@ class MainActivity : Activity() {
         body("What you typed was erased.", Palette.TEXT)
         risks.forEach { panel("Why", it.message, Palette.DANGER) }
         button("Try again") { tryAgain() }
+        button("Back", primary = false) { showStart() }
+    }
+
+    // The only keyboard in the app
+
+    /** Names, searches and so on. Nothing here is secret, so the app can read it. */
+    private fun showText(): Unit = show(back = ::showStart) {
+        title("Type your name")
+        body("The app uses its own keyboard for ordinary text too. This text is not secret, so you can see it.")
+        val shown = add(label("", 22f).apply { minHeight = dp(44) }, 16)
+        val listener = object : TextKeyboardView.Listener {
+            override fun onTextChanged(text: String) { shown.text = text }
+            override fun onDone(text: String) = showStart()
+        }
+        add(TextKeyboardView(context, maxLength = 40, listener = listener), 16)
+    }
+
+    private fun showOtherKeyboard(): Unit = show(back = ::showStart) {
+        title("Try to open another keyboard")
+        body("This is a normal text box. In other apps, tapping it opens the phone's keyboard. Tap it here and nothing opens.", Palette.TEXT)
+        add(EditText(context).apply { hint = "Tap here" }, 20)
+        body("This app is locked to its own keyboard, and no other app on this phone can use that keyboard.")
         button("Back", primary = false) { showStart() }
     }
 

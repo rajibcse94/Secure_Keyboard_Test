@@ -1,5 +1,7 @@
 package io.github.rajibcse94.securekeyboard
 
+import android.app.Application
+import android.app.Dialog
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.Color
@@ -10,11 +12,14 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.rajibcse94.securekeyboard.server.SealedSecretOpener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -98,6 +103,49 @@ class PhoneTest {
         assertEquals(Risk.Kind.SOFTWARE_INPUT, activity.stops.single().kind)
         assertEquals(0, activity.keyboard.length)
         assertTrue(keys().isEmpty())
+    }
+
+    @Test fun noOtherKeyboardOpensOnceTheAppIsLocked() {
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        val unlocked = openTextField()
+        askForKeyboard(unlocked.field)
+        waitUntil("the phone's keyboard opens in an app without the lock", ::phoneKeyboardIsOpen)
+        instrumentation.runOnMainSync { unlocked.finish() }
+        waitUntil("the phone's keyboard is gone") { !phoneKeyboardIsOpen() }
+
+        KeyboardLock.lock(instrumentation.targetContext.applicationContext as Application)
+        val locked = openTextField()
+        askForKeyboard(locked.field)
+        assertPhoneKeyboardStaysClosed()
+
+        lateinit var inDialog: EditText
+        instrumentation.runOnMainSync {
+            inDialog = EditText(locked)
+            Dialog(locked).apply { setContentView(inDialog) }.show()
+        }
+        waitUntil("the dialog has focus") { inDialog.hasWindowFocus() }
+        askForKeyboard(inDialog)
+        assertPhoneKeyboardStaysClosed()
+        instrumentation.runOnMainSync { locked.finish() }
+    }
+
+    private fun openTextField(): TextFieldActivity {
+        val intent = Intent(instrumentation.targetContext, TextFieldActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = instrumentation.startActivitySync(intent) as TextFieldActivity
+        waitUntil("the text box has focus") { opened.hasWindowFocus() }
+        return opened
+    }
+
+    private fun askForKeyboard(field: EditText) = instrumentation.runOnMainSync {
+        field.requestFocus()
+        field.context.getSystemService(InputMethodManager::class.java).showSoftInput(field, 0)
+    }
+
+    private fun phoneKeyboardIsOpen() = "mInputShown=true" in shell("dumpsys input_method")
+
+    private fun assertPhoneKeyboardStaysClosed() = repeat(25) {
+        assertFalse("the phone's keyboard opened", phoneKeyboardIsOpen())
+        SystemClock.sleep(200)
     }
 
     /** Android hides such an app's view of the keys only if it admits that it is not an accessibility tool. */

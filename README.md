@@ -1,7 +1,7 @@
 # Secure Keyboard
 
-A keyboard for typing a PIN or password inside a financial app, on Android and iPhone. A hacker who watches or
-controls the phone does not see what is typed.
+A keyboard that lives inside a financial app, on Android and iPhone. The app uses no other keyboard, and a hacker who
+watches or controls the phone does not see which keys are pressed for a PIN, password or OTP.
 
 **[Download the Android demo (APK, 2.2 MB)](download/SecureKeyboardDemo.apk?raw=true)** ·
 **[Add the keyboard to your app](docs/ADD_TO_YOUR_APP.md)** · [How it works](#how-it-works) · [Limits](#limits)
@@ -23,15 +23,28 @@ download the file, and open it in any browser.*
 |---|---|---|
 | ![Start screen with buttons to type a PIN or a password](docs/images/app-start.png) | ![PIN screen with digits in new places and dots for what was typed](docs/images/app-pin.png) | ![Result screen: the PIN was correct and only encrypted text left the keyboard](docs/images/app-result.png) |
 
-| Password | If something is wrong | Ordinary keyboard, to compare |
-|---|---|---|
-| ![Password screen with letters in their normal places](docs/images/app-password.png) | ![The keyboard closed and the screen explains why](docs/images/app-stopped.png) | ![Ordinary PIN screen, unprotected on purpose](docs/images/app-ordinary.png) |
+| Password | Ordinary text, such as a name | Another keyboard cannot open | If something is wrong |
+|---|---|---|---|
+| ![Password screen with letters in their normal places](docs/images/app-password.png) | ![A name typed with the app's own keyboard](docs/images/app-text.png) | ![A normal text box that opens no keyboard when tapped](docs/images/app-other.png) | ![The keyboard closed and the screen explains why](docs/images/app-stopped.png) |
 
 *Drawn by the app's own code on a computer, not taken on a phone. On a phone the keyboard blocks screenshots.*
 
 The iPhone keyboard looks almost the same:
 
 ![The iPhone PIN keyboard and password keyboard](docs/images/ios-keyboard.png)
+
+## The rules of this keyboard
+
+| Rule | Android | iPhone |
+|---|---|---|
+| **Only this app can use it.** Other apps on the phone cannot see or choose it | Yes | Yes |
+| **This app opens no other keyboard,** for a PIN or for ordinary text | Yes. Android itself is told not to open one | Yes. Other companies' keyboards are refused, and Apple's is closed as soon as it tries to open |
+| **No themes, animations or add-ons.** The look is fixed and there is nothing to install | Yes | Yes |
+| **Nothing shows which key you press.** No key lights up, grows, moves, sounds or vibrates, and no character appears. You see only a dot | Yes | Yes |
+| **No screenshots** | Yes. The picture is black or refused | **Apple does not allow blocking.** The picture shows the keys but not which ones you pressed, and what you typed is erased |
+
+The dots stay, because without them you could not tell whether a tap worked. They show how many characters were typed, not
+which ones. For a blind customer who uses a screen reader, the phone says the keys aloud, so they should use earphones.
 
 ## Easy to use
 
@@ -45,7 +58,7 @@ use, and helps only against someone who can tell where your finger lands but can
 
 ## How it works
 
-![Flowchart. The bank sends a one-time number. The app checks that it is safe to type and opens its own keyboard. For each key: you tap, the app checks again, and the key is encrypted. Then your fingerprint or face approves, and the bank checks everything. A red box shows where typing stops.](docs/images/flowchart.png)
+![Flowchart. The bank sends a one-time number. The app checks that it is safe to type and opens its own keyboard, the only one that can open in the app. For each key: you tap, the app checks again, and the key is encrypted. Then your fingerprint or face approves, and the bank checks everything. A red box shows where typing stops.](docs/images/flowchart.png)
 
 ## Install the demo
 
@@ -56,7 +69,7 @@ You need Android 11 or newer.
    from the Play Store.
 3. Tap **Type a PIN** and type the pretend PIN `482615`. Then approve with your fingerprint or face.
 4. Try to take a screenshot while the keyboard is open.
-5. Do the same in **Compare with an ordinary keyboard**.
+5. Tap **Try to open another keyboard**, then tap the text box. No keyboard opens.
 
 If USB debugging is on, the keyboard stays closed and tells you to turn it off. If you installed version 1.0, uninstall it first.
 
@@ -66,6 +79,9 @@ If USB debugging is on, the keyboard stays closed and tells you to turn it off. 
   customers use it.
 - **iPhone screenshots cannot be blocked.** They show the keys, but not which one was tapped. While the screen is recorded or
   shared, the keys disappear. An iPhone app cannot know that iPhone Mirroring to a Mac is on.
+- **English letters, digits and common symbols only.** Because no other keyboard can open, other languages need to be added first.
+- **A keyboard connected by Bluetooth or cable** cannot type a PIN or password. It can type in an ordinary text box, unless the app
+  uses the box shown in the guide.
 - **On a fully hacked phone** (rooted or jailbroken), no keyboard can promise that typing stays hidden. The bank must also check the phone.
 - **In easy mode, letters keep their normal places.** Someone who can tell where your finger lands, but cannot see the screen, could work
   out a password. For a PIN they learn only whether a digit was repeated.
