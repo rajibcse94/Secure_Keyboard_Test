@@ -190,7 +190,8 @@ public final class SecureKeyboardView: UIView {
     }
 
     private func checkForCapture() {
-        if window != nil, isScreenCaptured(self) { stop(.screenCaptured) }
+        // iOS can report a change while the view is still being added, before it has started watching.
+        if !observers.isEmpty, isScreenCaptured(self) { stop(.screenCaptured) }
     }
 
     private func stop(_ risk: Risk) {
